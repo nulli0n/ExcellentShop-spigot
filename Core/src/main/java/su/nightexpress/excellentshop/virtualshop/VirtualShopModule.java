@@ -984,20 +984,30 @@ public class VirtualShopModule extends AbstractShopModule {
 
     public void sellSlots(@NonNull Player player, int... slots) {
         PlayerInventory inventory = player.getInventory();
+        Inventory dummyInventory = plugin.getServer().createInventory(null, 36);
 
         ERawTransaction.Builder builder = ERawTransaction.builder(player, TradeType.SELL)
             .targetShops(this.getShops(player)) // Only shops that player can access
             .setPreview(false)
-            .setStrict(false);
+            .setStrict(false)
+            .setUserInventory(dummyInventory);
 
         for (int index : slots) {
             ItemStack itemStack = inventory.getItem(index);
             if (itemStack == null || itemStack.getType().isAir()) continue;
 
-            builder.addItem(itemStack);
+            ItemStack copy = new ItemStack(itemStack);
+
+            itemStack.setAmount(0);
+            dummyInventory.addItem(copy);
+            builder.addItem(copy);
         }
 
         this.proceedTransaction(builder.build(), completed -> {
+            for (ItemStack stack : completed.userInventory().getStorageContents()) {
+                if (stack == null || stack.getType().isAir()) continue;
+                Players.addItem(player, stack);
+            }
         });
     }
 
