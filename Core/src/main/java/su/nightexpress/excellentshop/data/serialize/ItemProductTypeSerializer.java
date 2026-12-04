@@ -2,6 +2,8 @@ package su.nightexpress.excellentshop.data.serialize;
 
 import java.lang.reflect.Type;
 
+import org.bukkit.inventory.ItemStack;
+
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
@@ -11,8 +13,9 @@ import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 
 import su.nightexpress.excellentshop.product.content.ItemContent;
-import su.nightexpress.nightcore.bridge.item.AdaptedItem;
-import su.nightexpress.nightcore.integration.item.bukkit.BukkitItem;
+import su.nightexpress.nightcore.integration.item.AdaptedItem;
+import su.nightexpress.nightcore.integration.item.ItemBridge;
+import su.nightexpress.nightcore.integration.item.data.ItemSnbtData;
 import su.nightexpress.nightcore.util.ItemTag;
 
 public class ItemProductTypeSerializer implements JsonSerializer<ItemContent>, JsonDeserializer<ItemContent> {
@@ -36,7 +39,13 @@ public class ItemProductTypeSerializer implements JsonSerializer<ItemContent>, J
             String itemTag = object.get("itemTag").getAsString();
             int dataVersion = object.get("dataVersion").getAsInt();
 
-            return new ItemContent(new BukkitItem(new ItemTag(itemTag, dataVersion)), true);
+            ItemTag tag = new ItemTag(itemTag, dataVersion);
+            ItemStack itemStack = tag.createOptional().orElse(null);
+            if (itemStack == null) return null;
+
+            AdaptedItem adaptedItem = ItemBridge.get().adaptNative(itemStack);
+
+            return new ItemContent(adaptedItem, true);
         }
 
         return null;
@@ -47,9 +56,9 @@ public class ItemProductTypeSerializer implements JsonSerializer<ItemContent>, J
         JsonObject object = new JsonObject();
 
         AdaptedItem adaptedItem = type.getAdaptedItem();
-        if (adaptedItem instanceof BukkitItem vanillaStack) {
-            object.addProperty("itemTag", vanillaStack.getData().getTag());
-            object.addProperty("dataVersion", vanillaStack.getData().getDataVersion());
+        if (adaptedItem.getData() instanceof ItemSnbtData snbtData) {
+            object.addProperty("itemTag", snbtData.tag().getTag());
+            object.addProperty("dataVersion", snbtData.tag().getDataVersion());
         }
         /* else if (adaptedItem instanceof AdaptedCustomStack customStack) {
             object.addProperty("adapter", customStack.getAdapter().getName());

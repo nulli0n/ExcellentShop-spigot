@@ -38,13 +38,11 @@ import su.nightexpress.nexshop.auction.menu.PlayerListingsMenu;
 import su.nightexpress.nexshop.auction.menu.SalesHistoryMenu;
 import su.nightexpress.nexshop.auction.menu.UnclaimedListingsMenu;
 import su.nightexpress.nightcore.bridge.currency.Currency;
-import su.nightexpress.nightcore.bridge.item.AdaptedItem;
 import su.nightexpress.nightcore.commands.builder.HubNodeBuilder;
 import su.nightexpress.nightcore.config.FileConfig;
 import su.nightexpress.nightcore.core.config.CoreLang;
 import su.nightexpress.nightcore.db.config.DatabaseType;
-import su.nightexpress.nightcore.integration.item.BaseIdentifiableItemProvider;
-import su.nightexpress.nightcore.integration.item.BaseProviderDataItem;
+import su.nightexpress.nightcore.integration.item.AdaptedItem;
 import su.nightexpress.nightcore.integration.item.ItemBridge;
 import su.nightexpress.nightcore.integration.item.ItemProvider;
 import su.nightexpress.nightcore.integration.item.data.ItemIdData;
@@ -251,17 +249,15 @@ public class AuctionManager extends AbstractModule {
             return false;
         }
 
-        for (ItemProvider handler : ItemBridge.get().getProviders()) {
-            if (!(handler instanceof BaseIdentifiableItemProvider identifiableItemAdapter)) continue;
-
-            AdaptedItem wrapped = handler.wrapItem(item).orElse(null);
+        for (ItemProvider<?> handler : ItemBridge.get().getProviders()) {
+            AdaptedItem wrapped = ItemBridge.get().adapt(item, handler).orElse(null);
             if (wrapped == null) continue;
-            if (!(wrapped instanceof BaseProviderDataItem dataItem)) continue;
-            if (!(dataItem.getData() instanceof ItemIdData idData)) continue;
 
-            String id = idData.getItemId();
-            if (id != null && bannedItems.contains(id.toLowerCase())) {
-                return false;
+            if (wrapped.getData() instanceof ItemIdData idData) {
+                String id = idData.itemId();
+                if (id != null && bannedItems.contains(id.toLowerCase())) {
+                    return false;
+                }
             }
         }
 

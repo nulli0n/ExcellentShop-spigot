@@ -28,6 +28,7 @@ import su.nightexpress.excellentshop.virtualshop.product.VirtualProduct;
 import su.nightexpress.excellentshop.virtualshop.shop.VirtualShop;
 import su.nightexpress.nightcore.config.FileConfig;
 import su.nightexpress.nightcore.core.config.CoreLang;
+import su.nightexpress.nightcore.integration.item.ItemBridge;
 import su.nightexpress.nightcore.integration.item.ItemProviderKeys;
 import su.nightexpress.nightcore.locale.entry.IconLocale;
 import su.nightexpress.nightcore.ui.inventory.action.ActionContext;
@@ -420,7 +421,7 @@ public class ProductOptionsMenu extends AbstractObjectMenu<VirtualProduct> {
         VirtualProduct product = this.getObject(context);
 
         if (!(product.getContent() instanceof ItemContent content)) return;
-        if (!content.getAdaptedItem().getProviderId().equalsIgnoreCase(ItemProviderKeys.BUKKIT)) return;
+        if (!ItemBridge.get().isNative(content.getAdaptedItem().getProvider())) return;
 
         content.setCompareNbt(!content.isCompareNbt());
         product.getShop().markDirty();

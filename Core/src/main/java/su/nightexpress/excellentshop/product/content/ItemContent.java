@@ -11,14 +11,11 @@ import su.nightexpress.excellentshop.api.UnitUtils;
 import su.nightexpress.excellentshop.api.product.ContentType;
 import su.nightexpress.excellentshop.api.product.ProductContent;
 import su.nightexpress.excellentshop.exception.ProductLoadException;
-import su.nightexpress.excellentshop.util.ErrorHandler;
 import su.nightexpress.excellentshop.util.ShopUtils;
-import su.nightexpress.nightcore.bridge.item.AdaptedItem;
 import su.nightexpress.nightcore.config.FileConfig;
-import su.nightexpress.nightcore.integration.item.bukkit.BukkitItem;
+import su.nightexpress.nightcore.integration.item.AdaptedItem;
+import su.nightexpress.nightcore.integration.item.ItemBridge;
 import su.nightexpress.nightcore.integration.item.codec.AdaptedItemCodec;
-import su.nightexpress.nightcore.util.ItemTag;
-import su.nightexpress.nightcore.util.Version;
 
 public class ItemContent extends ProductContent {
 
@@ -34,40 +31,44 @@ public class ItemContent extends ProductContent {
 
     @Nullable
     public static ItemContent read(@NonNull FileConfig config, @NonNull String path) throws ProductLoadException {
-        updateVanillaConfig(config, path);
+        //updateVanillaConfig(config, path);
 
-        AdaptedItem adaptedItem = AdaptedItemCodec.read(config, path + ".Item");
+        AdaptedItem adaptedItem = config.get(path + ".Item", AdaptedItemCodec.INSTANCE);
         boolean compareNbt = config.getBoolean(path + ".Item.CompareNBT");
+
+        if (adaptedItem == null) {
+            throw new ProductLoadException("Failed to load adapted item from config at path: " + path);
+        }
 
         return new ItemContent(adaptedItem, compareNbt);
     }
 
-    private static void updateVanillaConfig(@NonNull FileConfig config, @NonNull String path) {
+    /* private static void updateVanillaConfig(@NonNull FileConfig config, @NonNull String path) {
         if (config.contains(path + ".Content.Item")) {
             String tagString = String.valueOf(config.getString(path + ".Content.Item"));
-
+    
             ItemTag tag = new ItemTag(tagString, -1);
             ItemStack itemStack = tag.getItemStack();
             if (itemStack == null) {
                 ErrorHandler.configError("Could not update itemstack '" + tagString + "'!", config, path);
             }
-
+    
             config.remove(path + ".Content.Item");
             config.set(path + ".ItemTag", new ItemTag(tagString, Version.getCurrent().getDataVersion()));
         }
-
+    
         if (config.contains(path + ".ItemTag")) {
             ItemTag tag = ItemTag.read(config, path + ".ItemTag");
             boolean respectMeta = config.getBoolean(path + ".Item_Meta_Enabled");
-
+    
             config.remove(path + ".ItemTag");
             config.remove(path + ".Item_Meta_Enabled");
-
+    
             BukkitItem vanillaStack = new BukkitItem(tag);
             config.set(path + ".Item", vanillaStack);
             config.set(path + ".Item.CompareNBT", respectMeta);
         }
-    }
+    } */
 
     @Override
     public void write(@NonNull FileConfig config, @NonNull String path) {
@@ -119,7 +120,7 @@ public class ItemContent extends ProductContent {
 
     @Override
     public int getMaxStackSize() {
-        return this.adaptedItem.itemStack().map(ItemStack::getMaxStackSize).orElse(1);
+        return this.adaptedItem.createOptional().map(ItemStack::getMaxStackSize).orElse(1);
     }
 
     @Override
@@ -130,7 +131,7 @@ public class ItemContent extends ProductContent {
     public boolean isItemMatches(@NonNull ItemStack other) {
         if (!this.isValid()) return false;
 
-        if (this.adaptedItem instanceof BukkitItem) {
+        if (ItemBridge.get().isNative(this.adaptedItem.getProvider())) {
             ItemStack itemStack = this.getItem();
             return this.compareNbt ? itemStack.isSimilar(other) : itemStack.getType() == other.getType();
         }
@@ -140,7 +141,7 @@ public class ItemContent extends ProductContent {
 
     @NonNull
     public ItemStack getItem() {
-        ItemStack itemStack = this.adaptedItem.getItemStack();
+        ItemStack itemStack = this.adaptedItem.createItem();
         if (itemStack == null)
             throw new IllegalStateException(
                 "Could not produce ItemStack from the AdaptedItem. Check #isValid before calling this method.");

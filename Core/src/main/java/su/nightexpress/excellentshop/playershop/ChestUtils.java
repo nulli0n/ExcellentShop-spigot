@@ -25,9 +25,7 @@ import su.nightexpress.excellentshop.playershop.impl.ChestShop;
 import su.nightexpress.excellentshop.playershop.impl.Showcase;
 import su.nightexpress.excellentshop.product.content.ItemContent;
 import su.nightexpress.nightcore.bridge.currency.Currency;
-import su.nightexpress.nightcore.bridge.item.AdaptedItem;
-import su.nightexpress.nightcore.integration.item.BaseIdentifiableItemProvider;
-import su.nightexpress.nightcore.integration.item.BaseProviderDataItem;
+import su.nightexpress.nightcore.integration.item.AdaptedItem;
 import su.nightexpress.nightcore.integration.item.ItemBridge;
 import su.nightexpress.nightcore.integration.item.ItemProvider;
 import su.nightexpress.nightcore.integration.item.data.ItemIdData;
@@ -105,9 +103,8 @@ public final class ChestUtils {
 
         AdaptedItem adaptedItem = itemContent.getAdaptedItem();
 
-        if (adaptedItem instanceof BaseProviderDataItem customStack && customStack
-            .getData() instanceof ItemIdData idData) {
-            String itemId = idData.getItemId();
+        if (adaptedItem.getData() instanceof ItemIdData data) {
+            String itemId = data.itemId();
             return itemId.contains(searchFor);
         }
 
@@ -164,16 +161,15 @@ public final class ChestUtils {
         String material = item.getType().getKey().getKey();
         if (bannedItems.contains(material)) return false;
 
-        for (ItemProvider handler : ItemBridge.get().getProviders()) {
-            if (!(handler instanceof BaseIdentifiableItemProvider identifiableAdapter)) continue;
+        for (ItemProvider<?> handler : ItemBridge.get().getProviders()) {
+            AdaptedItem wrapped = ItemBridge.get().adapt(item, handler).orElse(null);
+            if (wrapped == null) continue;
 
-            AdaptedItem wrapped = identifiableAdapter.wrapItem(item).orElse(null);
-            if (wrapped == null || !(wrapped instanceof BaseProviderDataItem dataItem)) continue;
-            if (!(dataItem.getData() instanceof ItemIdData idData)) continue;
-
-            String id = idData.getItemId();
-            if (id != null && bannedItems.contains(id.toLowerCase())) {
-                return false;
+            if (wrapped.getData() instanceof ItemIdData idData) {
+                String id = idData.itemId();
+                if (id != null && bannedItems.contains(id.toLowerCase())) {
+                    return false;
+                }
             }
         }
 

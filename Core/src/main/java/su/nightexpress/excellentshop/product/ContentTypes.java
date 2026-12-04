@@ -12,8 +12,8 @@ import su.nightexpress.excellentshop.api.product.ProductContent;
 import su.nightexpress.excellentshop.product.content.CommandContent;
 import su.nightexpress.excellentshop.product.content.EmptyContent;
 import su.nightexpress.excellentshop.product.content.ItemContent;
-import su.nightexpress.nightcore.bridge.item.AdaptedItem;
 import su.nightexpress.nightcore.config.FileConfig;
+import su.nightexpress.nightcore.integration.item.AdaptedItem;
 import su.nightexpress.nightcore.integration.item.ItemBridge;
 import su.nightexpress.nightcore.integration.item.ItemProvider;
 
@@ -41,11 +41,11 @@ public class ContentTypes {
     @NonNull
     public static ItemContent fromItem(@NonNull ItemStack itemStack,
                                        @NonNull Function<ItemProvider, Boolean> allowed) {
-        ItemProvider adapter = ItemBridge.get().getProvider(itemStack);
+        ItemProvider<?> adapter = ItemBridge.get().getProvider(itemStack);
         if (adapter == null || !allowed.apply(adapter)) adapter = ItemBridge.get().getBukkitProvider();
 
-        AdaptedItem adaptedItem = adapter.wrapItem(itemStack).orElseThrow(
-            () -> new IllegalStateException("Could not adapt ItemStack: " + itemStack));
+        AdaptedItem adaptedItem = ItemBridge.get().adapt(itemStack, adapter)
+            .orElseThrow(() -> new IllegalStateException("Could not adapt ItemStack: " + itemStack));
 
         return new ItemContent(adaptedItem, itemStack.hasItemMeta());
     }
