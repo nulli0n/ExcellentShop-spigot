@@ -56,7 +56,8 @@ public class ProductCommandsDialog extends Dialog<VirtualProduct> {
                 .inputs(
                     DialogInputs.text(JSON_COMMANDS, INPUT_COMMANDS)
                         .initial(String.join("\n", content.getCommands()))
-                        .maxLength(300)
+                        .maxLength(1024)
+                        .width(280)
                         .multiline(new WrappedMultilineOptions(10, 100))
                         .build()
                 )
