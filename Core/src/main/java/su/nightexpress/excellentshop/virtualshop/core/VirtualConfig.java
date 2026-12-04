@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static su.nightexpress.excellentshop.ShopPlaceholders.*;
+import static su.nightexpress.nightcore.util.Placeholders.DEFAULT;
 
 public class VirtualConfig {
 
@@ -69,6 +70,12 @@ public class VirtualConfig {
     public static final ConfigValue<String[]> SELL_ALL_COMMANDS = ConfigValue.create("General.Sell_All.Commands",
         new String[]{"sellall"},
         "Sell All command aliases. Split with commas."
+    );
+
+    public static final ConfigValue<Boolean> SELL_ALL_INCLUDE_HOTBAR = ConfigValue.create(
+        "General.Sell_All.Include_Hotbar",
+        true,
+        "Includes the player's hotbar (and off-hand) when using the Sell All command."
     );
 
     public static final ConfigValue<Boolean> SELL_HAND_ENABLED = ConfigValue.create("General.Sell_Hand.Enabled",

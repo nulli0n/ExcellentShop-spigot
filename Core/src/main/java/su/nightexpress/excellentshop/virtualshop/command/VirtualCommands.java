@@ -24,6 +24,7 @@ import su.nightexpress.nightcore.util.placeholder.CommonPlaceholders;
 import su.nightexpress.nightcore.util.placeholder.PlaceholderContext;
 
 import java.util.*;
+import java.util.stream.IntStream;
 
 public class VirtualCommands {
 
@@ -242,8 +243,13 @@ public class VirtualCommands {
 
         if (!this.module.isAvailable(target, true)) return false;
 
-        this.module.sellAll(target, target.getInventory(), context.hasFlag(FLAG_SILENT), completed -> {
-        });
+        if (VirtualConfig.SELL_ALL_INCLUDE_HOTBAR.get()) {
+            this.module.sellAll(target, target.getInventory(), context.hasFlag(FLAG_SILENT), completed -> {
+            });
+        }
+        else {
+            this.module.sellSlots(target, IntStream.range(9, 36).toArray());
+        }
 
         if (target != context.getSender()) {
             this.module.sendPrefixed(VirtualLang.COMMAND_SELL_ALL_DONE_OTHERS, context.getSender(), builder -> builder
