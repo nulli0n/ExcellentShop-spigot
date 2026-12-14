@@ -98,11 +98,14 @@ public abstract class AbstractShopModule extends AbstractModule implements ShopM
 
         Player player = context.player();
 
+        Menu menu = this.plugin.getMenuRegistry().getActiveMenu(player);
+        var viewer = menu == null ? null : menu.getViewer(player);
+        var view = viewer == null ? null : viewer.getCurrentView();
         this.productActionHandler.execute(context, action, () -> {
-            Menu menu = this.plugin.getMenuRegistry().getActiveMenu(player);
-            if (menu != null) {
-                menu.refresh(player);
-            }
+            // Transaction listeners can close or replace the view.
+            if (viewer == null || view == null || viewer.getCurrentView() != view) return;
+            if (this.plugin.getMenuRegistry().getActiveMenu(player) != menu || menu.getViewer(player) != viewer) return;
+            viewer.renderMenu(menu);
         });
     }
 

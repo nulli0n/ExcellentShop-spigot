@@ -16,6 +16,7 @@ import su.nightexpress.excellentshop.playershop.ChestShopModule;
 import su.nightexpress.excellentshop.playershop.impl.ChestProduct;
 import su.nightexpress.excellentshop.playershop.impl.ChestShop;
 import su.nightexpress.excellentshop.shop.formatter.ProductFormatter;
+import su.nightexpress.excellentshop.shop.formatter.SellPricePreview;
 import su.nightexpress.nightcore.config.FileConfig;
 import su.nightexpress.nightcore.configuration.ConfigTypes;
 import su.nightexpress.nightcore.ui.inventory.action.ActionContext;
@@ -84,7 +85,8 @@ public class ShopView extends AbstractObjectMenu<ChestShop> {
 
     @Override
     protected void onClick(@NonNull ViewerContext context, @NonNull InventoryClickEvent event) {
-
+        ItemState state = context.getViewer().getResolvedItemState(event.getRawSlot());
+        if (state == null || !state.hasAction()) context.getViewer().clearClickCooldown();
     }
 
     @Override
@@ -112,7 +114,8 @@ public class ShopView extends AbstractObjectMenu<ChestShop> {
 
         int[] slots = entry.getValue();
 
-        for (int index = 0; index < products.size(); index++) {
+        var pageFormatter = new SellPricePreview().forPage(this.formatter);
+        for (int index = 0; index < Math.min(products.size(), slots.length); index++) {
             ChestProduct product = products.get(index);
             int slot = slots[index];
 
@@ -122,7 +125,7 @@ public class ShopView extends AbstractObjectMenu<ChestShop> {
             items.add(MenuItem.custom()
                 .defaultState(ItemState.builder()
                     .icon(NightItem.fromItemStack(product.getEffectivePreview())
-                        .setLore(this.formatter.format(product, masterLore, player))
+                        .setLore(pageFormatter.format(product, masterLore, player))
                         .replace(builder -> builder
                             .with(product.placeholders())
                             .with(shop.placeholders())

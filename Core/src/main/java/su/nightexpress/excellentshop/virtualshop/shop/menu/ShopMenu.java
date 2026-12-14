@@ -23,6 +23,7 @@ import su.nightexpress.excellentshop.api.product.TradeStatus;
 import su.nightexpress.excellentshop.api.product.TradeType;
 import su.nightexpress.excellentshop.api.transaction.ERawTransaction;
 import su.nightexpress.excellentshop.shop.formatter.ProductFormatter;
+import su.nightexpress.excellentshop.shop.formatter.SellPricePreview;
 import su.nightexpress.excellentshop.virtualshop.VirtualShopModule;
 import su.nightexpress.excellentshop.virtualshop.core.VirtualLang;
 import su.nightexpress.excellentshop.virtualshop.product.VirtualProduct;
@@ -44,6 +45,7 @@ import su.nightexpress.nightcore.ui.inventory.viewer.MenuViewer;
 import su.nightexpress.nightcore.ui.inventory.viewer.ViewerContext;
 import su.nightexpress.nightcore.util.Lists;
 import su.nightexpress.nightcore.util.NumberUtil;
+import su.nightexpress.nightcore.util.bridge.Software;
 import su.nightexpress.nightcore.util.bukkit.NightItem;
 import su.nightexpress.nightcore.util.placeholder.CommonPlaceholders;
 import su.nightexpress.nightcore.util.placeholder.PlaceholderContext;
@@ -99,26 +101,35 @@ public class ShopMenu extends AbstractObjectMenu<ShopMenu.Data> {
     public boolean show(Player player, VirtualShop shop, int page, ViewMode viewMode,
                         @Nullable Rotation rotation) {
         return this.show(player, new Data(shop, viewMode, rotation), viewer -> {
+            int previousPage = viewer.getCurrentPage();
             viewer.setTotalPages(shop.getPages());
             viewer.setCurrentPage(Math.min(page, viewer.getTotalPages()));
+            InventoryView view = viewer.getCurrentView();
+            if (view == null) return;
+
+            // NightCore reuses the viewer only within the same layout. A changed title needs a new view.
+            if (viewMode != ViewMode.NORMAL || !Software.get().isPaper()
+                || (previousPage != viewer.getCurrentPage() && this.menuTitle.get().contains(ShopPlaceholders.GENERIC_PAGE))
+                || !view.title().equals(this.getTitle(viewer.createContext()).adapt(Software.get().getTextComponentAdapter()))) {
+                viewer.flushView();
+            }
         });
     }
 
-    private void displayStatic(ViewerContext context, List<MenuItem> menuItems) {
+    private void displayStatic(ViewerContext context, List<MenuItem> menuItems, ProductFormatter<VirtualProduct> formatter) {
         MenuViewer viewer = context.getViewer();
         Data data = this.getObject(context);
         VirtualShop shop = data.shop;
         int page = context.getViewer().getCurrentPage();
 
-        shop.getValidProducts().forEach(product -> {
-            if (product.isRotating()) return;
-            if (product.getPage() != page) return;
+        shop.getProducts().forEach(product -> {
+            if (product.isRotating() || product.getPage() != page || !product.isValid()) return;
 
-            this.addProductItem(viewer, data, product, product.getSlot(), menuItems);
+            this.addProductItem(viewer, data, product, product.getSlot(), menuItems, formatter);
         });
     }
 
-    private void displayRotating(ViewerContext context, List<MenuItem> menuItems) {
+    private void displayRotating(ViewerContext context, List<MenuItem> menuItems, ProductFormatter<VirtualProduct> formatter) {
         MenuViewer viewer = context.getViewer();
         Data data = this.getObject(context);
         VirtualShop shop = data.shop;
@@ -172,16 +183,16 @@ public class ShopMenu extends AbstractObjectMenu<ShopMenu.Data> {
                 if (!product.isValid()) continue;
 
                 int slot = slots.get(count++);
-                this.addProductItem(viewer, data, product, slot, menuItems);
+                this.addProductItem(viewer, data, product, slot, menuItems, formatter);
             }
         });
     }
 
     private void addProductItem(MenuViewer viewer, Data data, VirtualProduct product,
-                                int slot, List<MenuItem> menuItems) {
+                                int slot, List<MenuItem> menuItems, ProductFormatter<VirtualProduct> formatter) {
         VirtualShop shop = data.shop;
         Player player = viewer.getPlayer();
-        ItemStack preview = product.getEffectivePreview();
+        ItemStack preview = product.getPreview();
 
         NightItem icon = NightItem.fromItemStack(preview);
 
@@ -189,7 +200,7 @@ public class ShopMenu extends AbstractObjectMenu<ShopMenu.Data> {
             TradeStatus status = product.getTradeStatus();
             List<String> masterLore = this.module.getSettings().getProductDisplayMasterInfo(status);
 
-            icon.setLore(this.productFormatter.format(product, masterLore, player));
+            icon.setLore(formatter.format(product, masterLore, player));
         }
         else {
             icon.localized(VirtualLang.UI_EDITOR_SHOP_PRODUCTS_OBJECT);
@@ -358,7 +369,11 @@ public class ShopMenu extends AbstractObjectMenu<ShopMenu.Data> {
         Player player = context.getPlayer();
         Data data = this.getObject(context);
         ViewMode mode = data.viewMode;
-        if (mode == ViewMode.NORMAL) return;
+        if (mode == ViewMode.NORMAL) {
+            ItemState state = context.getViewer().getResolvedItemState(event.getRawSlot());
+            if (state == null || !state.hasAction()) context.getViewer().clearClickCooldown();
+            return;
+        }
 
         // Back to editor when click outside of the GUI.
         if (event.getRawSlot() < 0) {
@@ -393,8 +408,9 @@ public class ShopMenu extends AbstractObjectMenu<ShopMenu.Data> {
     @Override
     public void onPrepare(ViewerContext context, InventoryView view, Inventory inventory,
                           List<MenuItem> items) {
-        this.displayStatic(context, items);
-        this.displayRotating(context, items);
+        var formatter = new SellPricePreview().forPage(this.productFormatter);
+        this.displayStatic(context, items, formatter);
+        this.displayRotating(context, items, formatter);
     }
 
     @Override
@@ -420,9 +436,14 @@ public class ShopMenu extends AbstractObjectMenu<ShopMenu.Data> {
         VirtualShop shop = data.shop;
         Player player = context.getPlayer();
 
-        context.getViewer().flushView();
+        MenuViewer viewer = context.getViewer();
+        if (this.getViewer(player) != viewer || viewer.getCurrentMenu() != this) return;
+        if (page < 1 || page > shop.getPages()) return;
 
-        this.module.openShop(player, shop, page, false, data.viewMode, data.rotation);
+        // Keep NightCore's protection until the navigation finishes. Do not block the next page's first click.
+        if (this.module.openShop(player, shop, page, false, data.viewMode, data.rotation)) {
+            viewer.clearClickCooldown();
+        }
     }
 
     private void handleBack(ActionContext context) {

@@ -2,6 +2,7 @@ package su.nightexpress.excellentshop.virtualshop.shop.menu;
 
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.MenuType;
@@ -13,6 +14,7 @@ import su.nightexpress.excellentshop.virtualshop.core.VirtualConfig;
 import su.nightexpress.nightcore.bridge.currency.Currency;
 import su.nightexpress.nightcore.config.FileConfig;
 import su.nightexpress.nightcore.ui.menu.MenuViewer;
+import su.nightexpress.nightcore.ui.menu.click.ClickResult;
 import su.nightexpress.nightcore.ui.menu.data.ConfigBased;
 import su.nightexpress.nightcore.ui.menu.data.MenuLoader;
 import su.nightexpress.nightcore.ui.menu.item.ItemHandler;
@@ -47,6 +49,16 @@ public class CentralMenu extends NormalMenu<ShopPlugin> implements ConfigBased {
     }
 
     @Override
+    public void onClick(@NonNull MenuViewer viewer, @NonNull ClickResult click, @NonNull InventoryClickEvent event) {
+        MenuItem item = click.isInventory() ? null : this.getItem(viewer, click.getSlot());
+        if (item == null || item.getHandler() == null) {
+            event.setCancelled(true);
+            return;
+        }
+        super.onClick(viewer, click, event);
+    }
+
+    @Override
     protected void onItemPrepare(@NonNull MenuViewer viewer, @NonNull MenuItem menuItem, @NonNull NightItem item) {
         super.onItemPrepare(viewer, menuItem, item);
 
@@ -56,8 +68,7 @@ public class CentralMenu extends NormalMenu<ShopPlugin> implements ConfigBased {
         item.replacement(replacer -> replacer
             .replace(GENERIC_BALANCE, () -> currency.format(currency.queryBalance(viewer.getPlayer())))
             .replace(GENERIC_SELL_MULTIPLIER, () -> NumberUtil.format(VirtualShopModule.getSellMultiplier(viewer
-                .getPlayer())))
-            .replacePlaceholderAPI(viewer.getPlayer()));
+                .getPlayer()))));
     }
 
     @Override
