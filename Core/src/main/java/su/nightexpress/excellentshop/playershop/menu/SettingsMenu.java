@@ -134,7 +134,7 @@ public class SettingsMenu extends LinkedMenu<ShopPlugin, ChestShop> implements C
         shop.setAdminShop(toAdmin);
         shop.updateStockCache();
         shop.markDirty();
-        this.module.getDisplayManager().remake(shop);
+        this.module.remakeDisplay(shop);
         this.runNextTick(() -> this.flush(viewer));
     }
 

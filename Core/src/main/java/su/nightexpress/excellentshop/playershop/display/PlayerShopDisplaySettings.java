@@ -30,7 +30,8 @@ public class PlayerShopDisplaySettings extends AbstractConfig implements Display
     private final ConfigProperty<Integer> visibleDistance = this.addProperty(ConfigTypes.INT,
         "Display.Visible_Distance",
         10,
-        "Sets shop display visibility distance."
+        "Sets shop display visibility distance.",
+        "Set to 0 or less to disable all shop displays and their updates."
     );
 
     private final ConfigProperty<Boolean> hologramEnabled = this.addProperty(ConfigTypes.BOOLEAN,

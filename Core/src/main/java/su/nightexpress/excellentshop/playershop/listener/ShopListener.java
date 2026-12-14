@@ -41,12 +41,14 @@ public class ShopListener extends AbstractListener<ShopPlugin> {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        this.module.getDisplayManager().removeForViewer(event.getPlayer());
+        var displays = this.module.getDisplayManager();
+        if (displays != null && displays.isEnabled()) displays.removeForViewer(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerWorldChange(PlayerChangedWorldEvent event) {
-        this.module.getDisplayManager().removeForViewer(event.getPlayer());
+        var displays = this.module.getDisplayManager();
+        if (displays != null && displays.isEnabled()) displays.removeForViewer(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

@@ -309,6 +309,7 @@ public class ChestShopModule extends AbstractShopModule implements PlayerShopMan
 
         if (this.displayManager != null) {
             this.displayManager.clear();
+            this.displayManager = null;
         }
 
         if (this.bankManager != null) {
@@ -367,7 +368,9 @@ public class ChestShopModule extends AbstractShopModule implements PlayerShopMan
         DisplayAdapter adapter = library.createDisplayAdapter(displaySettings);
 
         this.displayManager = new DisplayManager(this, adapter, this.productFormatter);
-        this.addTask(this::updateShopDisplays, displaySettings.getUpdateInterval());
+        if (this.displayManager.isEnabled()) {
+            this.addTask(this::updateShopDisplays, displaySettings.getUpdateInterval());
+        }
     }
 
     public void loadShops() {
@@ -406,7 +409,7 @@ public class ChestShopModule extends AbstractShopModule implements PlayerShopMan
     }
 
     private void updateShopDisplays() {
-        this.lookup().getAll().forEach(shop -> this.displayManager.render(shop));
+        this.displayManager.renderNearby();
     }
 
     public void tickShops() {
@@ -438,11 +441,11 @@ public class ChestShopModule extends AbstractShopModule implements PlayerShopMan
     }
 
     public void onShopActivation(@NonNull ChestShop shop) {
-        this.displayManager.render(shop);
+        if (this.areDisplaysEnabled()) this.displayManager.render(shop);
     }
 
     public void onShopDeactivation(@NonNull ChestShop shop) {
-        this.displayManager.remove(shop);
+        if (this.areDisplaysEnabled()) this.displayManager.remove(shop);
     }
 
     private void splitShop(@NonNull ChestShop shop) {
@@ -474,7 +477,19 @@ public class ChestShopModule extends AbstractShopModule implements PlayerShopMan
         return this.lookup;
     }
 
-    @NonNull
+    public boolean areDisplaysEnabled() {
+        return this.displayManager != null && this.displayManager.isEnabled();
+    }
+
+    public boolean areHologramsEnabled() {
+        return this.displayManager != null && this.displayManager.areHologramsEnabled();
+    }
+
+    public void remakeDisplay(@NonNull ChestShop shop) {
+        if (this.areDisplaysEnabled()) this.displayManager.remake(shop);
+    }
+
+    @Nullable
     public DisplayManager getDisplayManager() {
         return this.displayManager;
     }
@@ -524,6 +539,7 @@ public class ChestShopModule extends AbstractShopModule implements PlayerShopMan
     }
 
     public void openShowcaseMenu(@NonNull Player player, @NonNull ChestShop shop) {
+        if (!shop.canManageDisplay(player)) return;
         this.showcaseMenu.open(player, shop);
     }
 

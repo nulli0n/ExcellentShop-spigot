@@ -1,13 +1,17 @@
 package su.nightexpress.excellentshop.playershop.display;
 
 
-import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
-import org.bukkit.World;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NonNull;
@@ -16,6 +20,7 @@ import org.jspecify.annotations.Nullable;
 import su.nightexpress.excellentshop.api.packet.display.DisplayAdapter;
 import su.nightexpress.excellentshop.api.packet.display.DisplaySettings;
 import su.nightexpress.excellentshop.api.packet.display.FakeDisplay;
+import su.nightexpress.excellentshop.api.packet.display.FakeEntity;
 import su.nightexpress.excellentshop.api.packet.display.FakeType;
 import su.nightexpress.excellentshop.playershop.ChestShopModule;
 import su.nightexpress.excellentshop.playershop.impl.ChestProduct;
@@ -33,7 +38,13 @@ public class DisplayManager {
     private final DisplayAdapter                 adapter;
     private final ProductFormatter<ChestProduct> formatter;
 
-    private final Map<String, FakeDisplay> displayMap;
+    private static final class ShopDisplay extends FakeDisplay {
+        private final Map<UUID, String> texts = new HashMap<>();
+        private ItemStack item;
+        private ItemStack showcase;
+    }
+
+    private final Map<ChestShop, ShopDisplay> displayMap;
 
     private final double viewRange;
     private final int    itemChangeInterval;
@@ -51,9 +62,31 @@ public class DisplayManager {
         this.itemChangeInterval = adapter.getSettings().getItemChangeInterval();
     }
 
+    public boolean isEnabled() {
+        return this.viewRange > 0;
+    }
+
+    public boolean areHologramsEnabled() {
+        return this.isEnabled() && this.adapter.getSettings().isHologramEnabled();
+    }
+
     public void clear() {
-        this.displayMap.values().forEach(list -> this.adapter.broadcastDestroyPacket(list.getIDs()));
+        this.displayMap.values().forEach(this::destroy);
         this.displayMap.clear();
+    }
+
+    private void destroy(ShopDisplay display) {
+        this.removeAbsent(display, Map.of());
+    }
+
+    private void removeAbsent(ShopDisplay display, Map<UUID, Player> viewers) {
+        for (UUID id : display.getViewerIds()) {
+            if (viewers.containsKey(id)) continue;
+            Player player = Bukkit.getPlayer(id);
+            if (player != null) this.adapter.sendDestroyPacket(player, display.getIDs());
+            display.removeViewer(id);
+            display.texts.remove(id);
+        }
     }
 
     public void removeForViewer(@NonNull Player player) {
@@ -61,15 +94,16 @@ public class DisplayManager {
     }
 
     public void removeForViewer(@NonNull Player player, @NonNull FakeDisplay display) {
+        if (!display.isViewer(player)) return;
+
         display.removeViewer(player);
+        if (display instanceof ShopDisplay shopDisplay) shopDisplay.texts.remove(player.getUniqueId());
         this.adapter.sendDestroyPacket(player, display.getIDs());
     }
 
     public void remove(@NonNull ChestShop shop) {
-        FakeDisplay display = this.displayMap.remove(shop.getId());
-        if (display == null) return;
-
-        this.adapter.broadcastDestroyPacket(display.getIDs());
+        ShopDisplay display = this.displayMap.remove(shop);
+        if (display != null) this.destroy(display);
     }
 
     public void remake(@NonNull ChestShop shop) {
@@ -77,90 +111,130 @@ public class DisplayManager {
         this.render(shop);
     }
 
-    @Nullable
-    private FakeDisplay createIfAbsent(@NonNull ChestShop shop) {
-        if (!shop.isAccessible()) return null;
-
-        String shopId = shop.getId();
-        FakeDisplay has = this.displayMap.get(shopId);
-        if (has != null) return has;
-
-        FakeDisplay display = new FakeDisplay();
+    private ShopDisplay createDisplay(ChestShop shop) {
+        ShopDisplay display = new ShopDisplay();
 
         Block block = shop.getBlock();
         double height = block.getBoundingBox().getHeight();
         double heightGap = 1D - height;
-        double textHeigh = shop.hasProducts() ? 1.5D : 1D;
 
         Location shopLocation = LocationUtil.setCenter2D(block.getLocation());
-        Location textLocation = shopLocation.clone().add(0, (textHeigh - heightGap) + 0.3, 0);
         Location itemLocation = shopLocation.clone().add(0, height, 0);
         Location showcaseLocation = shopLocation.clone().add(0, (-0.35D - heightGap) + 1.7, 0);
 
-        if (this.adapter.getSettings().isHologramEnabled()) {
+        if (this.areHologramsEnabled()) {
+            double textHeight = shop.hasProducts() ? 1.5D : 1D;
+            Location textLocation = shopLocation.clone().add(0, (textHeight - heightGap) + 0.3, 0);
             display.addFakeEntity(FakeType.TEXT, textLocation);
         }
         display.addFakeEntity(FakeType.ITEM, itemLocation);
         display.addFakeEntity(FakeType.SHOWCASE, showcaseLocation);
 
-        this.displayMap.put(shopId, display);
         return display;
     }
 
-    public void render(@NonNull ChestShop shop) {
-        if (!shop.isAccessible()) return;
+    public void renderNearby() {
+        if (!this.isEnabled()) return;
 
-        FakeDisplay display = this.createIfAbsent(shop);
-        if (display == null) return;
+        Map<ChestShop, Map<UUID, Player>> nearby = new HashMap<>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            Location location = player.getLocation();
+            this.module.lookup().worldLookup(player.getWorld()).ifPresent(world ->
+                world.forEachNearbyChunk(location.getBlockX(), location.getBlockZ(), this.viewRange, shop -> {
+                    if (shop.isAccessible() && this.inRange(shop, location)) {
+                        nearby.computeIfAbsent(shop, key -> new HashMap<>()).put(player.getUniqueId(), player);
+                    }
+                }));
+        }
 
-        Block block = shop.getBlock();
-        World world = block.getWorld();
-        Location location = block.getLocation();
-
-        List<Player> players = new ArrayList<>(world.getPlayers());
-        players.removeIf(player -> {
-            if (player.getLocation().distance(location) <= this.viewRange) return false;
-
-            this.removeForViewer(player, display);
+        this.displayMap.keySet().removeIf(shop -> {
+            if (nearby.containsKey(shop)) return false;
+            this.destroy(this.displayMap.get(shop));
             return true;
         });
-        if (players.isEmpty()) return;
+        nearby.forEach(this::render);
+    }
 
-        int itemInterval = Math.max(1, this.itemChangeInterval);
-        int pindex = display.getTickCount() % itemInterval == 0 ? display.nextProductIndex() : display
-            .getProductIndex();
-        if (pindex >= shop.getValidProducts().size()) pindex = display.resetProductIndex();
+    private boolean inRange(ChestShop shop, Location location) {
+        var pos = shop.getBlockPos();
+        double dx = location.getX() - pos.getX();
+        double dy = location.getY() - pos.getY();
+        double dz = location.getZ() - pos.getZ();
+        return dx * dx + dy * dy + dz * dz <= this.viewRange * this.viewRange;
+    }
 
-        ChestProduct product = shop.getProductByIndex(pindex);
-        Showcase showcase = shop.getShowcase();
+    // Immediate updates on activation and edits can happen before the shop enters the index.
+    public void render(@NonNull ChestShop shop) {
+        if (!this.isEnabled() || !shop.isAccessible()) return;
 
-        players.forEach(player -> {
-            boolean needSpawn = !display.isViewer(player);
+        Map<UUID, Player> viewers = new HashMap<>();
+        var world = shop.getBlock().getWorld();
+        var candidates = this.viewRange <= 128
+            ? world.getNearbyPlayers(shop.getBlock().getLocation(), this.viewRange + 1)
+            : world.getPlayers();
+        for (Player player : candidates) {
+            if (this.inRange(shop, player.getLocation())) viewers.put(player.getUniqueId(), player);
+        }
+        this.render(shop, viewers);
+    }
 
-            if (this.adapter.getSettings().isHologramEnabled() && shop.isHologramEnabled()) {
-                display.fakeEntity(FakeType.TEXT).ifPresent(entity -> {
-                    String text = this.getDisplayText(player, shop, product);
-                    this.adapter.sendHologramPackets(player, entity, needSpawn, text);
-                });
+    private void render(ChestShop shop, Map<UUID, Player> viewers) {
+        if (viewers.isEmpty() || !shop.isAccessible()) {
+            this.remove(shop);
+            return;
+        }
+
+        ShopDisplay display = this.displayMap.computeIfAbsent(shop, this::createDisplay);
+        this.removeAbsent(display, viewers);
+
+        List<ChestProduct> products = shop.getValidProducts();
+        int index = display.getTickCount() % Math.max(1, this.itemChangeInterval) == 0
+            ? display.nextProductIndex() : display.getProductIndex();
+        if (index >= products.size()) index = display.resetProductIndex();
+
+        ChestProduct product = products.isEmpty() ? null : products.get(index);
+        Showcase showcase = product == null ? null : shop.getShowcase();
+        ItemStack item = product == null ? null : product.getPreview();
+        ItemStack frame = showcase == null ? null : showcase.getDisplayItem().getItemStack();
+        boolean itemChanged = !Objects.equals(display.item, item);
+        boolean frameChanged = !Objects.equals(display.showcase, frame);
+        FakeEntity textEntity = display.getFakeEntity(FakeType.TEXT);
+        FakeEntity itemEntity = display.getFakeEntity(FakeType.ITEM);
+        FakeEntity frameEntity = display.getFakeEntity(FakeType.SHOWCASE);
+
+        for (Player player : viewers.values()) {
+            UUID id = player.getUniqueId();
+            boolean spawn = !display.isViewer(player);
+            if (textEntity != null && shop.isHologramEnabled()) {
+                String text = this.getDisplayText(player, shop, product);
+                String previous = display.texts.get(id);
+                if (!text.equals(previous)) {
+                    this.adapter.sendHologramPackets(player, textEntity, previous == null, text);
+                    display.texts.put(id, text);
+                }
+            }
+            else if (textEntity != null && display.texts.remove(id) != null) {
+                this.adapter.sendDestroyPacket(player, Set.of(textEntity.getId()));
             }
 
-            if (product != null) {
-                display.fakeEntity(FakeType.ITEM).ifPresent(entity -> {
-                    this.adapter.sendItemPackets(player, entity, needSpawn, product.getPreview());
-                });
+            if (item != null && (spawn || itemChanged)) {
+                this.adapter.sendItemPackets(player, itemEntity, spawn || display.item == null, item);
             }
-
-            if (showcase != null && product != null) {
-                display.fakeEntity(FakeType.SHOWCASE).ifPresent(entity -> {
-                    this.adapter.sendShowcasePackets(player, entity, needSpawn, showcase.getDisplayItem()
-                        .getItemStack());
-                });
+            else if (!spawn && item == null && display.item != null) {
+                this.adapter.sendDestroyPacket(player, Set.of(itemEntity.getId()));
             }
-
+            if (frame != null && (spawn || frameChanged)) {
+                this.adapter.sendShowcasePackets(player, frameEntity, spawn || display.showcase == null, frame);
+            }
+            else if (!spawn && frame == null && display.showcase != null) {
+                this.adapter.sendDestroyPacket(player, Set.of(frameEntity.getId()));
+            }
             display.addViewer(player);
-        });
+        }
 
-        display.tick(); // Count ticks for item carousel
+        if (itemChanged) display.item = item == null ? null : item.clone();
+        if (frameChanged) display.showcase = frame == null ? null : frame.clone();
+        display.tick();
     }
 
     @NonNull

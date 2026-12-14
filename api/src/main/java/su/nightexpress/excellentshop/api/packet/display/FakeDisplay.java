@@ -34,6 +34,15 @@ public class FakeDisplay {
         return this.humanViewers.contains(player.getUniqueId());
     }
 
+    @NonNull
+    public Set<UUID> getViewerIds() {
+        return Set.copyOf(this.humanViewers);
+    }
+
+    public void removeViewer(@NonNull UUID viewerId) {
+        this.humanViewers.remove(viewerId);
+    }
+
     public void addFakeEntity(@NonNull FakeType type, @NonNull Location location) {
         this.entityMap.put(type, FakeEntity.create(location));
     }
