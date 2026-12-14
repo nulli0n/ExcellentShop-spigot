@@ -722,7 +722,8 @@ public class VirtualShopModule extends AbstractShopModule {
 
     @NonNull
     private Set<VirtualShop> getShops(@NonNull Player player, @NonNull Collection<VirtualShop> shops) {
-        return shops.stream().filter(shop -> this.isAvailable(player, false) && shop.canAccess(player, false)).collect(
+        if (!this.isAvailable(player, false)) return new HashSet<>();
+        return shops.stream().filter(shop -> shop.canAccess(player, false)).collect(
             Collectors.toSet());
     }
 

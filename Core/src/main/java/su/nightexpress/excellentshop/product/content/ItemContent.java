@@ -15,11 +15,15 @@ import su.nightexpress.excellentshop.util.ShopUtils;
 import su.nightexpress.nightcore.config.FileConfig;
 import su.nightexpress.nightcore.integration.item.AdaptedItem;
 import su.nightexpress.nightcore.integration.item.ItemBridge;
+import su.nightexpress.nightcore.integration.item.bukkit.BukkitItemProvider;
+import su.nightexpress.nightcore.integration.item.bukkit.VanillaItemDefinitionProvider;
 import su.nightexpress.nightcore.integration.item.codec.AdaptedItemCodec;
 
 public class ItemContent extends ProductContent {
 
     private final AdaptedItem adaptedItem;
+    // Private comparison template only. Never hand this mutable stack to a menu or inventory.
+    private volatile @Nullable ItemStack vanillaTemplate;
 
     private boolean compareNbt;
 
@@ -120,6 +124,8 @@ public class ItemContent extends ProductContent {
 
     @Override
     public int getMaxStackSize() {
+        ItemStack template = this.vanillaTemplate;
+        if (template != null) return template.getMaxStackSize();
         return this.adaptedItem.createOptional().map(ItemStack::getMaxStackSize).orElse(1);
     }
 
@@ -128,12 +134,27 @@ public class ItemContent extends ProductContent {
         return this.getMaxStackSize() / this.getUnitAmount();
     }
 
+    // Only fixed native templates can be indexed. Other providers may match multiple materials.
+    public org.bukkit.@Nullable Material getIndexedMaterial() {
+        ItemStack template = this.vanillaTemplate;
+        return template != null && ItemBridge.get().isNative(this.adaptedItem.getProvider()) ? template.getType() : null;
+    }
+
+    public boolean hasDifferentVanillaMaterial(@NonNull ItemStack other) {
+        ItemStack template = this.vanillaTemplate;
+        return template != null && template.getType() != other.getType()
+            && ItemBridge.get().isNative(this.adaptedItem.getProvider());
+    }
+
+    @Override
     public boolean isItemMatches(@NonNull ItemStack other) {
         if (!this.isValid()) return false;
 
         if (ItemBridge.get().isNative(this.adaptedItem.getProvider())) {
-            ItemStack itemStack = this.getItem();
-            return this.compareNbt ? itemStack.isSimilar(other) : itemStack.getType() == other.getType();
+            ItemStack itemStack = this.vanillaTemplate;
+            if (itemStack == null) itemStack = this.getItem();
+            if (itemStack.getType() != other.getType()) return false;
+            return !this.compareNbt || itemStack.isSimilar(other);
         }
 
         return this.adaptedItem.isChildren(other);
@@ -157,6 +178,13 @@ public class ItemContent extends ProductContent {
 
     @Override
     public boolean isValid() {
+        if (this.vanillaTemplate != null) return true;
+        var provider = this.adaptedItem.getProvider();
+        if (provider == BukkitItemProvider.INSTANCE || provider == VanillaItemDefinitionProvider.INSTANCE) {
+            ItemStack template = this.adaptedItem.createItem();
+            this.vanillaTemplate = template;
+            return template != null;
+        }
         return this.adaptedItem.isValid();
     }
 
