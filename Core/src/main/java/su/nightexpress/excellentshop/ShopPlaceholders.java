@@ -182,8 +182,8 @@ public class ShopPlaceholders extends su.nightexpress.nightcore.util.Placeholder
         .with(CHEST_SHOP_WORLD, shop -> shop.isAccessible() ? LangAssets.get(shop.getBlock().getWorld()) : shop
             .getWorldName())
         .with(CHEST_SHOP_IS_ADMIN, shop -> CoreLang.STATE_YES_NO.get(shop.isAdminShop()))
-        .with(CHEST_SHOP_HOLOGRAM_ENABLED, shop -> CoreLang.STATE_YES_NO.get(shop.isHologramEnabled()))
-        .with(CHEST_SHOP_SHOWCASE_ENABLED, shop -> CoreLang.STATE_YES_NO.get(shop.isShowcaseEnabled()))
+        .with(CHEST_SHOP_HOLOGRAM_ENABLED, shop -> CoreLang.STATE_YES_NO.get(shop.getModule().areHologramsEnabled() && shop.isHologramEnabled()))
+        .with(CHEST_SHOP_SHOWCASE_ENABLED, shop -> CoreLang.STATE_YES_NO.get(shop.getModule().areDisplaysEnabled() && shop.isShowcaseEnabled()))
         .with(CHEST_SHOP_RENT_EXPIRES_IN, shop -> shop.isRented() ? TimeFormats.formatDuration(shop.getRentedUntil(),
             TimeFormatType.LITERAL) : Lang.OTHER_NO_RENT.text())
         .with(CHEST_SHOP_RENTER_NAME, shop -> shop.isRented() ? shop.getRenterName() : Lang.OTHER_NO_RENT.text())

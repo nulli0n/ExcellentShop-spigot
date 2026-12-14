@@ -2,11 +2,14 @@ package su.nightexpress.excellentshop.shop.menu;
 
 import java.util.List;
 import java.util.Set;
-import java.util.function.Consumer;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.IntStream;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
@@ -27,8 +30,8 @@ import su.nightexpress.excellentshop.api.menu.SellingMenuProvider;
 import su.nightexpress.excellentshop.api.product.Product;
 import su.nightexpress.excellentshop.api.product.TradeType;
 import su.nightexpress.excellentshop.api.shop.Shop;
-import su.nightexpress.excellentshop.api.transaction.EPreparedTransaction;
 import su.nightexpress.excellentshop.core.Lang;
+import su.nightexpress.excellentshop.product.AbstractProduct;
 import su.nightexpress.excellentshop.shop.AbstractShopModule;
 import su.nightexpress.excellentshop.shop.menu.context.SellContext;
 import su.nightexpress.excellentshop.shop.menu.context.SellItemContext;
@@ -39,6 +42,7 @@ import su.nightexpress.nightcore.config.FileConfig;
 import su.nightexpress.nightcore.configuration.ConfigTypes;
 import su.nightexpress.nightcore.ui.inventory.MenuRegistry;
 import su.nightexpress.nightcore.ui.inventory.action.ActionContext;
+import su.nightexpress.nightcore.ui.inventory.display.DisplayModifiers;
 import su.nightexpress.nightcore.ui.inventory.item.ItemState;
 import su.nightexpress.nightcore.ui.inventory.item.MenuItem;
 import su.nightexpress.nightcore.ui.inventory.menu.AbstractObjectMenu;
@@ -58,13 +62,16 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
     @Nullable
     private SellingMenuAdapter adapter;
 
+    private final SellRecovery recovery;
+    private final Set<UUID> checkingOut = ConcurrentHashMap.newKeySet();
     private int[]     productSlots;
-    private NightItem lockedIcon;
     private String    worthText;
     private String    amountText;
 
     public SellingMenu(ShopPlugin plugin) {
         super(plugin, MenuType.GENERIC_9X6, "Selling", SellMenuContext.class);
+        this.recovery = new SellRecovery(plugin);
+        plugin.getPluginManager().registerEvents(this.recovery, plugin);
     }
 
     @Override
@@ -79,6 +86,7 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
 
     public void cleanUp() {
         this.close(); // Force close to return items.
+        HandlerList.unregisterAll(this.recovery);
 
         if (this.adapter != null) {
             this.adapter.unregister();
@@ -88,8 +96,15 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
 
     public boolean show(Player player, AbstractShopModule module, @Nullable Shop targetShop,
                         @Nullable Product targetProduct, int shopPage) {
-        return this.show(player,
-            new SellMenuContext(module, new SellContext(this.productSlots.length), targetShop, targetProduct, shopPage));
+        if (this.isViewer(player) || !this.checkingOut.add(player.getUniqueId())) return false;
+        try {
+            if (!this.recovery.recover(player)) return false;
+            return this.show(player, new SellMenuContext(module, new SellContext(this.productSlots.length),
+                targetShop, targetProduct, shopPage));
+        }
+        finally {
+            this.checkingOut.remove(player.getUniqueId());
+        }
     }
 
     @Override
@@ -161,13 +176,7 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
     @Override
     protected void onLoad(FileConfig config) {
         this.productSlots = config.get(ConfigTypes.INT_ARRAY, "Item.Sell-Slots", IntStream.range(0, 36).toArray());
-
-        this.lockedIcon = config.get(ConfigTypes.NIGHT_ITEM, "Item.Locked-Icon", NightItem.fromType(Material.BARRIER)
-            .setDisplayName(TagWrappers.RED.and(TagWrappers.BOLD).wrap("Unsellable"))
-            .setLore(Lists.newList(
-                TagWrappers.GRAY.wrap("This item can not be sold here.")
-            ))
-        );
+        this.productSlots = java.util.Arrays.stream(this.productSlots).filter(slot -> slot >= 0 && slot < 54).distinct().toArray();
 
         this.worthText = config.get(ConfigTypes.STRING, "Item.Info.Worth", TagWrappers.GREEN.wrap("Worth: " +
             ShopPlaceholders.GENERIC_WORTH));
@@ -177,157 +186,135 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
 
     @Override
     protected void onClick(ViewerContext context, InventoryClickEvent event) {
-        Inventory inventory = event.getInventory();
-        int rawSlot = event.getRawSlot();
-        boolean isPlayerSlot = rawSlot >= inventory.getSize();
-        ClickType clickType = event.getClick();
+        SellContext session = this.getObject(context).sellContext();
+        context.getViewer().setNextClickIn(0L);
+        if (session.isLocked() || event.getClick() == ClickType.DOUBLE_CLICK) return;
 
-        context.getViewer().setNextClickIn(0L); // Allow fast clicks to make sure visuals update always triggers.
-
-        if (clickType == ClickType.DOUBLE_CLICK) {
-            event.setCancelled(true);
-            return;
-        }
-
-        if (isPlayerSlot && this.handlePlayerSlotClick(context, event)) {
-            return;
-        }
-
-        if (this.isProductSlot(rawSlot) && this.handleMenuSlotClick(context, event)) {
-            return;
-        }
-
-        // This prevents item visual glitch when using shift+double click.
-        this.plugin.runTask(() -> this.triggerSlotUpdates(context.getPlayer()));
-    }
-
-    private boolean handlePlayerSlotClick(ViewerContext context, InventoryClickEvent event) {
-        int realSlot = event.getSlot();
-        Player player = context.getPlayer();
-        ItemStack clickedItem = event.getCurrentItem();
-
-        if (clickedItem == null || clickedItem.getType().isAir()) {
-            // Force trigger packet to add item worth lore.
-            this.plugin.runTask(() -> this.triggerSlotUpdate(player, realSlot));
-            event.setCancelled(false);
-            return true;
-        }
-
-        if (!this.isSellable(context, clickedItem)) {
-            // This prevents item visual glitch when using shift+double click.
-            this.plugin.runTask(() -> this.triggerSlotUpdate(player, realSlot));
-            return true;
-        }
-
-        if (event.isShiftClick()) {
-            ItemStack copyStack = new ItemStack(clickedItem);
-            // Set zero here so this item in player inventory doesnt count when we put player items into fake inventory
-            clickedItem.setAmount(0);
-
-            // Cache cursor so it don't get lost on MenuViewer#refresh
-            ItemStack cursor = event.getCursor();
-            ItemStack saveCursor = cursor == null ? null : new ItemStack(cursor);
-
-            if (!this.addItem(context, copyStack, leftAmount -> clickedItem.setAmount(leftAmount))) {
-                return false;
+        int raw = event.getRawSlot();
+        if (raw >= event.getInventory().getSize()) {
+            ItemStack item = event.getCurrentItem();
+            if (item == null || item.getType().isAir()) {
+                event.setCancelled(false);
+                return;
             }
-
-            ItemStack saveClicked = new ItemStack(clickedItem);
-            // Prevent possible duplications using client mods with fast clicks due to 1 tick delay below
-            clickedItem.setAmount(0);
-
-            if (cursor != null) {
-                cursor.setAmount(0);
+            Product product = this.findProduct(context, item, false);
+            if (product == null) return;
+            if (event.isShiftClick()) {
+                this.deposit(context, event, product, item, false);
             }
-
-            this.plugin.runTask(player, () -> {
-                context.getViewer().refresh();
-                InventoryView view = context.getViewer().getCurrentView();
-                if (view != null) {
-                    view.setCursor(saveCursor);
-                }
-                player.getInventory().setItem(realSlot, saveClicked);
-            });
-
-            return true;
+            else if (product.canTrade(context.getPlayer())) {
+                event.setCancelled(false);
+            }
+            return;
         }
 
-        event.setCancelled(false);
-        return false;
-    }
-
-    private boolean handleMenuSlotClick(ViewerContext context, InventoryClickEvent event) {
-        Player player = context.getPlayer();
-
+        int index = this.productIndex(raw);
+        if (index < 0 || (!event.isLeftClick() && !event.isRightClick())) return;
         ItemStack cursor = event.getCursor();
         if (!cursor.getType().isAir()) {
-            ItemStack cursorCopy = new ItemStack(cursor);
-            //cursor.setAmount(0);
-
-            if (!this.addItem(context, cursorCopy, leftAmount -> cursor.setAmount(leftAmount))) return false;
-
-            ItemStack saveCursor = cursor == null ? null : new ItemStack(cursor);
-            cursor.setAmount(0);
-
-            this.plugin.runTask(player, () -> {
-                context.getViewer().refresh();
-                InventoryView view = context.getViewer().getCurrentView();
-                if (view != null) {
-                    view.setCursor(saveCursor);
-                }
-            });
-            return true;
+            Product product = this.findProduct(context, cursor, false);
+            if (product != null) this.deposit(context, event, product, cursor, true);
+            return;
         }
 
-        ItemStack clickedItem = event.getCurrentItem();
-        if (clickedItem != null && !clickedItem.getType().isAir()) {
-            ItemStack copyStack = new ItemStack(clickedItem);
-            clickedItem.setAmount(0);
+        ItemStack displayed = event.getCurrentItem();
+        if (displayed == null || displayed.getType().isAir()) return;
+        SellContext.Change change = session.remove(index, displayed);
+        if (change == null) return;
+        ItemStack original = session.get(index).copy();
+        Player player = context.getPlayer();
+        if (event.isShiftClick() && ShopUtils.countItemSpace(player.getInventory(), original) < original.getAmount()) return;
 
-            if (!this.removeItem(context, copyStack)) return true;
+        this.recovery.store(player, change.encoded());
+        session.apply(change);
+        if (event.isShiftClick()) Players.addItem(player, original);
+        else event.getView().setCursor(original);
+        this.updateBasket(context, event.getInventory(), change, session.isEmpty());
+    }
 
-            this.plugin.runTask(player, () -> {
-                context.getViewer().refresh();
-                InventoryView view = context.getViewer().getCurrentView();
-
-                if (event.isShiftClick() || view == null) {
-                    Players.addItem(player, copyStack);
-                }
-                else {
-                    view.setCursor(new ItemStack(copyStack));
-                }
-            });
+    private void deposit(ViewerContext context, InventoryClickEvent event, Product product, ItemStack source, boolean cursor) {
+        SellContext session = this.getObject(context).sellContext();
+        Player player = context.getPlayer();
+        int units = UnitUtils.amountToUnits(product, source.getAmount());
+        if (units <= 0) return;
+        int inBasket = session.units(product);
+        int limit;
+        if (product instanceof AbstractProduct<?> builtIn) {
+            limit = builtIn.getMaxSellableUnitsForSelection(player, inBasket + units);
         }
+        else {
+            // External products may implement their own inventory-dependent limits.
+            Inventory inventory = this.plugin.getServer().createInventory(null, 54);
+            ItemStack[] storage = player.getInventory().getStorageContents();
+            for (int i = 0; i < storage.length; i++) {
+                if (!cursor && i == event.getSlot()) continue;
+                if (storage[i] != null) inventory.addItem(storage[i].clone());
+            }
+            session.getItems().forEach(row -> inventory.addItem(row.copy()));
+            inventory.addItem(source.clone());
+            limit = product.getMaxSellableUnitAmount(player, inventory);
+        }
+        if (limit >= 0) units = Math.min(units, limit - inBasket);
+        boolean wasEmpty = session.isEmpty();
+        SellContext.Change change = session.add(product, source, units);
+        if (change == null) return;
+        int left = source.getAmount() - change.amount();
+        ItemStack remainder = left == 0 ? null : source.asQuantity(left);
+        this.recovery.store(player, change.encoded());
+        if (cursor) event.getView().setCursor(remainder);
+        else event.setCurrentItem(remainder);
+        session.apply(change);
+        this.updateBasket(context, event.getInventory(), change, wasEmpty);
+    }
 
-        return true;
+    private int productIndex(int raw) {
+        for (int i = 0; i < this.productSlots.length; i++) {
+            if (this.productSlots[i] == raw) return i;
+        }
+        return -1;
+    }
+
+    private void updateBasket(ViewerContext context, Inventory inventory, SellContext.Change change, boolean stateChanged) {
+        SellContext session = this.getObject(context).sellContext();
+        MenuViewer viewer = context.getViewer();
+        if (stateChanged) {
+            // Resolve the empty/active button action again, keeping the open view and cursor.
+            viewer.renderMenu(this);
+            return;
+        }
+        for (int index : change.affected()) {
+            SellItemContext row = session.get(index);
+            inventory.setItem(this.productSlots[index], row == null ? null : row.copy());
+        }
+        MenuItem button = this.getItemsToDisplay().get("sellout");
+        if (button == null) return;
+        ItemState state = button.resolveState(context);
+        if (!state.isVisible()) return;
+        NightItem icon = state.getIcon();
+        state.modifyDisplay(context, icon);
+        if (this.isPlaceholderIntegrationEnabled()) DisplayModifiers.PAPI.modify(context, icon);
+        ItemStack rendered = icon.getItemStack();
+        for (int slot : button.getSlots()) {
+            if (slot >= 0 && slot < inventory.getSize()) inventory.setItem(slot, rendered);
+        }
     }
 
     @Override
     protected void onDrag(ViewerContext context, InventoryDragEvent event) {
-        Inventory inventory = event.getInventory();
-        Set<Integer> slots = event.getRawSlots();
-
-        if (slots.stream().allMatch(slot -> slot >= inventory.getSize())) {
-            Player player = context.getPlayer();
-
+        if (this.getObject(context).sellContext().isLocked()) return;
+        if (event.getRawSlots().stream().allMatch(slot -> slot >= event.getInventory().getSize())) {
             event.setCancelled(false);
             context.getViewer().setNextClickIn(0L);
-
-            // Force trigger packet to add item worth lore.
-            this.plugin.runTask(() -> {
-                event.getInventorySlots().forEach(slot -> this.triggerSlotUpdate(player, slot));
-            });
         }
     }
 
     @Override
     protected void onClose(ViewerContext context, InventoryCloseEvent event) {
-        Player player = context.getPlayer();
-        SellMenuContext menuContext = this.getObject(context);
-        SellContext sellContext = menuContext.sellContext();
-
-        sellContext.getItemStackCache().forEach(itemStack -> Players.addItem(player, itemStack));
-        sellContext.clearAll();
+        SellContext session = this.getObject(context).sellContext();
+        if (SellContext.timestamp() != 0) this.plugin.getLogger().info(session.profile());
+        if (session.close() && !session.isEmpty()) {
+            this.recovery.finish(context.getPlayer(), session.getItems().stream().map(SellItemContext::copy).toList());
+        }
     }
 
     @Override
@@ -345,19 +332,14 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
 
     @Override
     public void onReady(ViewerContext context, InventoryView view, Inventory inventory) {
-        Player player = context.getPlayer();
         SellMenuContext menuContext = this.getObject(context);
         SellContext sellContext = menuContext.sellContext();
 
-        int index = 0;
-        for (ItemStack itemStack : sellContext.getItemStackCache()) {
-            if (index >= this.productSlots.length) break;
-
-            inventory.setItem(this.productSlots[index], new ItemStack(itemStack));
-            index++;
+        for (int i = 0; i < this.productSlots.length; i++) {
+            SellItemContext row = sellContext.get(i);
+            if (row != null && this.productSlots[i] < inventory.getSize()) inventory.setItem(this.productSlots[i], row.copy());
         }
-
-        this.plugin.runTask(() -> this.triggerSlotUpdates(player));
+        if (sellContext.markOpened()) this.scheduleSlotUpdates(context);
     }
 
     @Override
@@ -382,203 +364,50 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
         return Lists.contains(this.productSlots, slot);
     }
 
-    private boolean addItem(ViewerContext context,
-                            ItemStack clickedItem,
-                            Consumer<Integer> callback) {
-        Product product = this.findProduct(context, clickedItem);
-        if (product == null) return false;
+    @Override
+    public int playerStorageStart(Player player, int windowSize) {
+        MenuViewer viewer = this.getViewer(player);
+        InventoryView view = viewer == null ? null : viewer.getCurrentView();
+        if (view == null) return windowSize;
+        int top = view.getTopInventory().getSize();
+        if (windowSize != top + 36) return windowSize;
+        this.getObject(viewer.createContext()).sellContext().markStorageRendered();
+        return top;
+    }
 
-        int itemAmount = clickedItem.getAmount();
-        int itemUnits = UnitUtils.amountToUnits(product, itemAmount);
-        if (itemUnits <= 0) return false;
+    @Override
+    public void recordWindow(Player player, long start) {
+        MenuViewer viewer = this.getViewer(player);
+        if (viewer != null) this.getObject(viewer.createContext()).sellContext().recordWindow(start);
+    }
 
-        SellMenuContext menuContext = this.getObject(context);
-        SellContext sellContext = menuContext.sellContext();
+    private void scheduleSlotUpdates(ViewerContext context) {
+        SellContext session = this.getObject(context).sellContext();
+        if (this.adapter == null) return;
 
         Player player = context.getPlayer();
-
-        // Create virtual inventory and fill it with current items to get the max sellable unit amount for the current item/
-        Inventory fakeInventory = this.plugin.getServer().createInventory(null, 54);
-
-        // Add player items.
-        for (ItemStack contents : player.getInventory().getStorageContents()) {
-            if (contents != null && !contents.getType().isAir()) {
-                fakeInventory.addItem(new ItemStack(contents));
-            }
-        }
-
-        for (ItemStack cachedStack : sellContext.getItemStackCache()) {
-            fakeInventory.addItem(new ItemStack(cachedStack));
-        }
-
-        // Add the current item.
-        fakeInventory.addItem(new ItemStack(clickedItem));
-
-        // Don't allow to put item for sell if limit(s) reached.
-        int maxSellableUnits = product.getMaxSellableUnitAmount(player, fakeInventory);
-        if (maxSellableUnits == 0) {
-            callback.accept(itemAmount);
-            return false;
-        }
-
-        int amountToReturn;
-        int unitsToSell;
-
-        // No sell limits, continue with original values, nothing to return back
-        if (maxSellableUnits < 0) {
-            unitsToSell = itemUnits;
-            amountToReturn = 0;
-        }
-        // Otherwise calculate units amount based on product limit settings and currently added items for sell
-        else {
-            int alreadyForSellUnits = sellContext.getItems()
-                .stream()
-                .filter(item -> item.getProduct() == product)
-                .mapToInt(SellItemContext::getUnits)
-                .sum();
-            int sellLimitUnits = Math.max(0, maxSellableUnits - alreadyForSellUnits);
-
-            if (sellLimitUnits == 0) {
-                callback.accept(itemAmount);
-                return false;
-            }
-
-            unitsToSell = Math.min(itemUnits, sellLimitUnits);
-            int deltaUnits = Math.max(0, itemUnits - unitsToSell);
-            amountToReturn = UnitUtils.amountToUnits(product, deltaUnits);
-        }
-
-        // Cache item with the limited/reduced amount based on limit calculations above
-        ItemStack itemToCache = new ItemStack(clickedItem);
-        itemToCache.setAmount(UnitUtils.unitsToAmount(product, unitsToSell));
-
-        int mergeResult = this.mergeWithTarget(sellContext, product, unitsToSell);
-        if (mergeResult == 0) {
-            // The merge was successful, cache item and apply leftovers back to player inventory.
-            sellContext.cachePlayerItem(itemToCache);
-            sellContext.mergeCache();
-            callback.accept(amountToReturn);
-        }
-        else if (mergeResult == unitsToSell) {
-            // Nothing merged/added, no free space for new items, cancel immediately.
-            if (!sellContext.hasFreeSpace()) {
-                // No items were affected, return original amount back.
-                callback.accept(itemAmount);
-                return false;
-            }
-
-            SellItemContext itemContext = new SellItemContext(product, unitsToSell);
-            sellContext.addItem(itemContext);
-            sellContext.cachePlayerItem(itemToCache);
-            sellContext.mergeCache();
-
-            callback.accept(amountToReturn);
-        }
-        else {
-            if (sellContext.hasFreeSpace()) {
-                SellItemContext itemContext = new SellItemContext(product, mergeResult);
-                sellContext.addItem(itemContext);
-                sellContext.cachePlayerItem(itemToCache);
-                sellContext.mergeCache();
-                callback.accept(amountToReturn);
-            }
-            // Partially merged/added, no free space for new items, apply leftovers and cance.
-            else {
-                int amountLeft = UnitUtils.unitsToAmount(mergeResult, product.getUnitSize());
-
-                callback.accept(amountToReturn + amountLeft);
-            }
-        }
-
-        return true;
-    }
-
-    private int mergeWithTarget(SellContext sellContext, Product product, int leftUnits) {
-        SellItemContext targetItem = sellContext.findItemToMerge(product);
-        if (targetItem == null || targetItem.isFullfilled()) return leftUnits;
-
-        int maxUnitsPerStack = product.getMaxUnitsInStack();
-        int targetUnits = targetItem.getUnits();
-
-        // How much units can be added to the target item that is already added for sell
-        int availableUnits = maxUnitsPerStack - targetUnits;
-        if (availableUnits <= 0) return leftUnits;
-
-        if (availableUnits >= leftUnits) {
-            targetItem.setUnits(targetUnits + leftUnits);
-            return 0;
-        }
-
-        targetItem.setUnits(maxUnitsPerStack);
-        int result = leftUnits - availableUnits;
-
-        return this.mergeWithTarget(sellContext, product, result);
-    }
-
-    private boolean removeItem(ViewerContext context, ItemStack clickedItem) {
-        Product product = this.findProduct(context, clickedItem);
-        if (product == null) return false;
-
-        SellMenuContext menuContext = this.getObject(context);
-        SellContext sellContext = menuContext.sellContext();
-
-        int itemAmount = clickedItem.getAmount();
-        if (itemAmount <= 0) return false;
-
-        int amountToRemove = itemAmount;
-
-        for (ItemStack cachedStack : sellContext.getItemStackCache()) {
-            if (!cachedStack.isSimilar(clickedItem)) continue;
-
-            int cachedAmount = cachedStack.getAmount();
-            if (cachedAmount >= amountToRemove) {
-                cachedStack.setAmount(cachedAmount - amountToRemove);
-                break;
-            }
-
-            cachedStack.setAmount(0);
-            amountToRemove -= cachedAmount;
-        }
-
-        sellContext.mergeCache();
-
-        int unitsToRemove = UnitUtils.amountToUnits(itemAmount, product.getUnitSize());
-        for (SellItemContext itemContext : sellContext.getItems()) {
-            if (itemContext.getProduct() != product) continue;
-
-            int sellUnits = itemContext.getUnits();
-            if (sellUnits >= unitsToRemove) {
-                itemContext.setUnits(sellUnits - unitsToRemove);
-                break;
-            }
-
-            itemContext.setUnits(0);
-            unitsToRemove -= sellUnits;
-        }
-        sellContext.getItems().removeIf(i -> i.getUnits() <= 0);
-
-        return true;
+        this.plugin.runTask(player, () -> {
+            if (session.hasRenderedStorage() || session.isLocked()) return;
+            MenuViewer viewer = this.getViewer(player);
+            if (viewer == null || this.getObject(viewer.createContext()).sellContext() != session) return;
+            this.triggerSlotUpdates(player);
+        });
     }
 
     private void triggerSlotUpdates(Player player) {
         if (this.adapter == null) return;
 
-        for (int slot = 0; slot < player.getInventory().getStorageContents().length; slot++) {
-            this.triggerSlotUpdate(player, slot);
+        ItemStack[] storage = player.getInventory().getStorageContents();
+        for (int slot = 0; slot < storage.length; slot++) {
+            ItemStack item = storage[slot];
+            if (item != null && !item.getType().isAir()) {
+                this.adapter.callPlayerInventoryPacket(player, slot, item);
+            }
         }
     }
 
-    private void triggerSlotUpdate(Player player, int slot) {
-        if (this.adapter == null) return;
-
-        ItemStack itemStack = player.getInventory().getItem(slot);
-        if (itemStack == null || itemStack.getType().isAir()) return;
-
-        this.adapter.callPlayerInventoryPacket(player, slot, itemStack);
-    }
-
     @Nullable
-    private Product findProduct(ViewerContext context, ItemStack itemStack) {
+    private Product findProduct(ViewerContext context, ItemStack itemStack, boolean preview) {
         Player player = context.getPlayer();
         SellMenuContext data = this.getObject(context);
 
@@ -586,50 +415,36 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
         if (targetProduct != null) return targetProduct.getContent().isItemMatches(itemStack) ? targetProduct : null;
 
         Shop targetShop = data.targetShop();
+        if (preview) {
+            if (targetShop != null && !targetShop.isTradeAllowed(TradeType.SELL)) return null;
+            var index = data.sellContext().preview(Bukkit.getCurrentTick(), () -> targetShop == null
+                ? ShopUtils.collectValidProducts(data.module().getShops(player)) : targetShop.getValidProducts());
+            return ShopUtils.selectBestProduct(itemStack, TradeType.SELL, index.candidates(itemStack.getType()));
+        }
         if (targetShop != null) return targetShop.getBestProduct(itemStack, TradeType.SELL);
-
-        Set<? extends Shop> shops = data.module().getShops(player);
-        return ShopUtils.findBestProduct(itemStack, TradeType.SELL, shops);
-    }
-
-    private boolean isSellable(ViewerContext context, ItemStack itemStack) {
-        Product product = this.findProduct(context, itemStack);
-        return product != null && product.canTrade(context.getPlayer());
+        return ShopUtils.findBestProduct(itemStack, TradeType.SELL, data.module().getShops(player));
     }
 
     private void handleSellOut(ActionContext context) {
         SellMenuContext data = this.getObject(context);
-        if (data.sellContext().isEmpty()) return;
-
+        SellContext session = data.sellContext();
         Player player = context.getPlayer();
-        AbstractShopModule module = data.module();
-
-        Inventory inventory = this.plugin.getServer().createInventory(null, 54);
-        EPreparedTransaction.Builder transaction = EPreparedTransaction.builder(player, TradeType.SELL)
-            .setStrict(false)
-            .setUserInventory(inventory);
-
-        SellContext sellContext = data.sellContext();
-
-        sellContext.getItemStackCache().forEach(itemStack -> inventory.addItem(new ItemStack(itemStack)));
-        sellContext.getItems().forEach(itemContext -> {
-            Product product = itemContext.getProduct();
-            int units = itemContext.getUnits();
-
-            transaction.addProduct(product, units);
-        });
-        sellContext.clearAll();
-
-        module.proceedTransaction(transaction.build(), completed -> {
-            // Add back to player all items that were not sold.
-            for (ItemStack content : inventory.getContents()) {
-                if (content != null && !content.getType().isAir()) {
-                    Players.addItem(player, content);
-                }
+        if (this.getViewer(player) != context.getViewer() || session.isLocked() || session.isEmpty()) return;
+        if (!this.checkingOut.add(player.getUniqueId())) return;
+        try {
+            Inventory inventory = this.plugin.getServer().createInventory(null, 54);
+            SellCheckout checkout = new SellCheckout(player, session, this.recovery);
+            if (!session.beginCheckout()) return;
+            try {
+                checkout.run(data.module().getTransactionEngine(), inventory);
             }
-
-            this.goBack(context);
-        });
+            finally {
+                if (!session.isClosed() && this.getViewer(player) == context.getViewer()) this.goBack(context);
+            }
+        }
+        finally {
+            this.checkingOut.remove(player.getUniqueId());
+        }
     }
 
     private void handleCancel(ActionContext context) {
@@ -660,14 +475,20 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
 
         ViewerContext context = viewer.createContext();
 
-        Product product = this.findProduct(context, itemStack);
+        long start = SellContext.timestamp();
+        Product product = this.findProduct(context, itemStack, true);
+        long found = SellContext.timestamp();
         if (product == null) {
-            return this.lockedIcon.getItemStack();
+            if (start != 0) this.getObject(context).sellContext().recordRender(start, found, found, found);
+            return itemStack;
         }
 
         int amount = itemStack.getAmount();
         int units = UnitUtils.amountToUnits(product, amount);
 
+        BalanceHolder worth = new BalanceHolder();
+        if (units > 0) worth.store(product.getCurrency(), product.getFinalSellPrice(player, units));
+        long priced = SellContext.timestamp();
         ItemStack modified = new ItemStack(itemStack);
         PlaceholderContext.Builder builder = PlaceholderContext.builder();
         List<String> lore = ItemUtil.getLoreSerialized(modified);
@@ -681,14 +502,12 @@ public class SellingMenu extends AbstractObjectMenu<SellMenuContext> implements 
             builder.with(ShopPlaceholders.GENERIC_AMOUNT, () -> String.valueOf(product.getUnitSize()));
         }
         else {
-            BalanceHolder worth = new BalanceHolder();
-            worth.store(product.getCurrency(), product.getFinalSellPrice(player, units));
-
             lore.add(this.worthText);
             builder.with(ShopPlaceholders.GENERIC_WORTH, () -> worth.format(Lang.OTHER_PRICE_DELIMITER.text()));
         }
 
         ItemUtil.setLore(modified, builder.build().apply(lore));
+        if (start != 0) this.getObject(context).sellContext().recordRender(start, found, priced, SellContext.timestamp());
         return modified;
     }
 }

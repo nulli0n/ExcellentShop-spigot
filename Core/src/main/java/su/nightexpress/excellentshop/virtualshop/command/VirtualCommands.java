@@ -297,8 +297,9 @@ public class VirtualCommands {
         Set<Integer> slots = new HashSet<>();
         slots.add(inventory.getHeldItemSlot());
 
-        for (int slot = 0; slot < inventory.getStorageContents().length; slot++) {
-            ItemStack content = inventory.getItem(slot);
+        ItemStack[] storage = inventory.getStorageContents();
+        for (int slot = 0; slot < storage.length; slot++) {
+            ItemStack content = storage[slot];
             if (content == null || !content.isSimilar(itemStack)) continue;
 
             slots.add(slot);

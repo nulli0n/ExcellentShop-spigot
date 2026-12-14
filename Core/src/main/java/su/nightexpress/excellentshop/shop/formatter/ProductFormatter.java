@@ -49,6 +49,17 @@ public class ProductFormatter<P extends Product> {
         this.variables.add(new VariableRule<>(tag, replacer));
     }
 
+    // Keep page-specific data out of the shared formatter and out of subsequent renders.
+    public ProductFormatter<P> withVariable(String tag, VariableReplacer<P> replacer) {
+        ProductFormatter<P> copy = new ProductFormatter<>();
+        copy.conditions.addAll(this.conditions);
+        VariableRule<P> replacement = new VariableRule<>(tag, replacer);
+        for (VariableRule<P> rule : this.variables) {
+            copy.variables.add(rule.placeholder.equals(replacement.placeholder) ? replacement : rule);
+        }
+        return copy;
+    }
+
     @NonNull
     public List<String> format(@NonNull P product, @NonNull List<String> masterLore, @NonNull Player player) {
         List<String> finalLore = new ArrayList<>();

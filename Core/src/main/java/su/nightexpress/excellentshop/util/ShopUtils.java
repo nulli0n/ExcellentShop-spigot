@@ -30,6 +30,7 @@ import su.nightexpress.excellentshop.api.product.TradeType;
 import su.nightexpress.excellentshop.api.shop.Shop;
 import su.nightexpress.excellentshop.core.Lang;
 import su.nightexpress.excellentshop.core.Perms;
+import su.nightexpress.excellentshop.product.content.ItemContent;
 import su.nightexpress.excellentshop.playershop.core.ChestPerms;
 import su.nightexpress.excellentshop.virtualshop.shop.VirtualShop;
 import su.nightexpress.nightcore.bridge.currency.Currency;
@@ -99,12 +100,15 @@ public class ShopUtils {
     public static <T extends Shop> @Nullable Product findBestProduct(@NonNull ItemStack itemStack,
                                                                      @NonNull TradeType tradeType,
                                                                      @NonNull Collection<T> shops) {
-        Set<Product> products = shops.stream()
-            .map(T::getValidProducts)
+        return selectBestProduct(itemStack, tradeType, collectValidProducts(shops));
+    }
+
+    @NonNull
+    public static Set<Product> collectValidProducts(@NonNull Collection<? extends Shop> shops) {
+        return shops.stream()
+            .map(Shop::getValidProducts)
             .flatMap(Collection::stream)
             .collect(Collectors.toSet());
-
-        return selectBestProduct(itemStack, tradeType, products);
     }
 
     public static <T extends Product> @Nullable T selectBestProduct(@NonNull ItemStack itemStack,
@@ -126,8 +130,9 @@ public class ShopUtils {
     private static <T extends Product> boolean isGoodItem(@NonNull T product,
                                                           @NonNull ItemStack itemStack,
                                                           @NonNull TradeType tradeType) {
-        int itemAmount = itemStack.getAmount();
-        int itemUnits = UnitUtils.amountToUnits(product, itemAmount);
+        // Avoid price calculations for unrelated materials. Custom providers keep their own matching rules.
+        if (product.getContent() instanceof ItemContent item && item.hasDifferentVanillaMaterial(itemStack)) return false;
+        int itemUnits = UnitUtils.amountToUnits(product, itemStack.getAmount());
 
         if (itemUnits <= 0) return false;
         if (!product.isTradeable(tradeType)) return false;

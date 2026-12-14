@@ -65,7 +65,7 @@ public class RentMenu extends LinkedMenu<ShopPlugin, ChestShop> implements Confi
         ChestShop shop = this.getLink(viewer);
         shop.getRentSettings().setEnabled(state);
         shop.markDirty();
-        this.module.getDisplayManager().remake(shop);
+        this.module.remakeDisplay(shop);
         this.runNextTick(() -> this.flush(viewer));
     }
 

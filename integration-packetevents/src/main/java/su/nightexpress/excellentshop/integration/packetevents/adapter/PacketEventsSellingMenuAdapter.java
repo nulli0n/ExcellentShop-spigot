@@ -41,31 +41,50 @@ public class PacketEventsSellingMenuAdapter extends PacketEventsPacketReceiver i
     @Override
     public void onPacketSend(PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
+        if (type != PacketType.Play.Server.SET_SLOT && type != PacketType.Play.Server.WINDOW_ITEMS
+            && type != PacketType.Play.Server.SET_PLAYER_INVENTORY) return;
+
         Player player = event.getPlayer();
-        if (player == null || player.getGameMode() == GameMode.CREATIVE || !this.provider.isViewer(player)) return;
+        if (player == null || !this.provider.isViewer(player) || player.getGameMode() == GameMode.CREATIVE) return;
 
         switch (type) {
             case PacketType.Play.Server.SET_SLOT -> {
                 WrapperPlayServerSetSlot setSlot = new WrapperPlayServerSetSlot(event);
 
-                if (!this.provider.isImmuneSlot(player, setSlot.getSlot())) {
-                    setSlot.setItem(this.render(player, setSlot.getItem()));
-                }
+                if (this.provider.isImmuneSlot(player, setSlot.getSlot()) || isEmpty(setSlot.getItem())) return;
+                var original = setSlot.getItem();
+                var rendered = this.render(player, original);
+                if (rendered == original) return;
+                setSlot.setItem(rendered);
             }
             case PacketType.Play.Server.WINDOW_ITEMS -> {
+                long start = SellingMenuProvider.PROFILE ? System.nanoTime() : 0;
                 WrapperPlayServerWindowItems windowItems = new WrapperPlayServerWindowItems(event);
 
                 List<com.github.retrooper.packetevents.protocol.item.ItemStack> items = windowItems.getItems();
+                int storageStart = this.provider.playerStorageStart(player, items.size());
+                boolean changed = false;
                 for (int index = 0; index < items.size(); index++) {
-                    if (!this.provider.isProductSlot(index)) continue;
+                    if (index < storageStart && !this.provider.isProductSlot(index)) continue;
+                    if (isEmpty(items.get(index))) continue;
 
-                    items.set(index, this.render(player, items.get(index)));
+                    var original = items.get(index);
+                    var rendered = this.render(player, original);
+                    if (rendered == original) continue;
+                    items.set(index, rendered);
+                    changed = true;
                 }
+                if (SellingMenuProvider.PROFILE) this.provider.recordWindow(player, start);
+                if (!changed) return;
             }
             case PacketType.Play.Server.SET_PLAYER_INVENTORY -> {
                 WrapperPlayServerSetPlayerInventory setPlayerInventory = new WrapperPlayServerSetPlayerInventory(event);
 
-                setPlayerInventory.setStack(this.render(player, setPlayerInventory.getStack()));
+                if (isEmpty(setPlayerInventory.getStack())) return;
+                var original = setPlayerInventory.getStack();
+                var rendered = this.render(player, original);
+                if (rendered == original) return;
+                setPlayerInventory.setStack(rendered);
             }
             // This packet causes visual glitch when dragging items onto the same slot.
             /* case PacketType.Play.Server.SET_CURSOR_ITEM -> {
@@ -81,10 +100,15 @@ public class PacketEventsSellingMenuAdapter extends PacketEventsPacketReceiver i
         event.markForReEncode(true);
     }
 
+    private static boolean isEmpty(com.github.retrooper.packetevents.protocol.item.@Nullable ItemStack stack) {
+        return stack == null || stack.isEmpty();
+    }
+
     private com.github.retrooper.packetevents.protocol.item.@NonNull ItemStack render(@NonNull Player player,
                                                                                       com.github.retrooper.packetevents.protocol.item.ItemStack stack) {
         return this.asBukkit(stack).map(itemStack -> {
             ItemStack result = this.provider.onSlotRender(player, itemStack);
+            if (result == itemStack) return stack;
             return this.fromBukkit(result == null ? new ItemStack(Material.AIR) : result);
         }).orElse(stack);
     }

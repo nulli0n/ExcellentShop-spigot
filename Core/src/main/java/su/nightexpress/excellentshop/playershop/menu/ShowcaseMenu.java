@@ -51,7 +51,7 @@ public class ShowcaseMenu extends LinkedMenu<ShopPlugin, ChestShop> implements F
 
     @Override
     protected void onPrepare(@NonNull MenuViewer viewer, @NonNull InventoryView view) {
-        this.autoFill(viewer);
+        if (this.getLink(viewer).canManageDisplay(viewer.getPlayer())) this.autoFill(viewer);
     }
 
     @Override
@@ -87,7 +87,6 @@ public class ShowcaseMenu extends LinkedMenu<ShopPlugin, ChestShop> implements F
                 if (!shop.isShowcaseEnabled()) return;
 
                 this.handleChange(viewer1, shop1 -> shop1.setShowcaseId(showcase.getId()));
-                this.runNextTick(() -> this.flush(viewer1));
             })
             .build();
     }
@@ -102,6 +101,7 @@ public class ShowcaseMenu extends LinkedMenu<ShopPlugin, ChestShop> implements F
     }
 
     private void handleHologram(@NonNull MenuViewer viewer) {
+        if (!this.module.areHologramsEnabled()) return;
         this.handleChange(viewer, shop -> shop.setHologramEnabled(!shop.isHologramEnabled()));
     }
 
@@ -115,8 +115,9 @@ public class ShowcaseMenu extends LinkedMenu<ShopPlugin, ChestShop> implements F
 
     private void handleChange(@NonNull MenuViewer viewer, @NonNull Consumer<ChestShop> consumer) {
         ChestShop shop = this.getLink(viewer);
+        if (!shop.canManageDisplay(viewer.getPlayer())) return;
         consumer.accept(shop);
-        this.module.getDisplayManager().remake(shop);
+        this.module.remakeDisplay(shop);
 
         shop.markDirty();
         this.runNextTick(() -> this.flush(viewer));
@@ -158,7 +159,8 @@ public class ShowcaseMenu extends LinkedMenu<ShopPlugin, ChestShop> implements F
             .toMenuItem()
             .setSlots(47)
             .setPriority(10)
-            .setHandler(new ItemHandler("hologram_toggle", (viewer, event) -> this.handleHologram(viewer))));
+            .setHandler(new ItemHandler("hologram_toggle", (viewer, event) -> this.handleHologram(viewer),
+                ItemOptions.builder().setVisibilityPolicy(viewer -> this.module.areHologramsEnabled()).build())));
 
         loader.addDefaultItem(NightItem.fromType(Material.BEACON)
             .setDisplayName(LIGHT_CYAN.wrap(BOLD.wrap("Showcase")))
@@ -174,7 +176,8 @@ public class ShowcaseMenu extends LinkedMenu<ShopPlugin, ChestShop> implements F
             .toMenuItem()
             .setSlots(51)
             .setPriority(10)
-            .setHandler(new ItemHandler("showcase_toggle", (viewer, event) -> this.handleShowcaseToggle(viewer))));
+            .setHandler(new ItemHandler("showcase_toggle", (viewer, event) -> this.handleShowcaseToggle(viewer),
+                ItemOptions.builder().setVisibilityPolicy(viewer -> this.module.areDisplaysEnabled()).build())));
 
         loader.addDefaultItem(NightItem.fromType(Material.BARRIER)
             .setDisplayName(RED.wrap(BOLD.wrap("Reset Showcase")))
@@ -190,7 +193,7 @@ public class ShowcaseMenu extends LinkedMenu<ShopPlugin, ChestShop> implements F
             .setPriority(10)
             .setHandler(new ItemHandler("showcase_reset", (viewer, event) -> this.handleShowcaseReset(
                 viewer), ItemOptions.builder()
-                    .setVisibilityPolicy(viewer -> this.getLink(viewer).hasCustomShowcase())
+                    .setVisibilityPolicy(viewer -> this.module.areDisplaysEnabled() && this.getLink(viewer).hasCustomShowcase())
                     .build()
             )));
 

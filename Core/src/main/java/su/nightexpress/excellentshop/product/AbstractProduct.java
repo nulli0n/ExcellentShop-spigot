@@ -127,7 +127,16 @@ public abstract class AbstractProduct<S extends AbstractShop<?>> implements Prod
         if (!this.canTrade(player)) return 0;
         if (!this.isSellable()) return 0;
 
-        int maxPhysicalUnits = this.countUnits(inventory);
+        return this.limitSellUnits(player, this.countUnits(inventory));
+    }
+
+    // The sell menu already knows the exact number of matching units in its custody.
+    public int getMaxSellableUnitsForSelection(@NonNull Player player, int availableUnits) {
+        if (!this.canTrade(player) || !this.isSellable()) return 0;
+        return this.limitSellUnits(player, availableUnits);
+    }
+
+    private int limitSellUnits(@NonNull Player player, int maxPhysicalUnits) {
         int maxLimitUnits = -1;
 
         int sellLimit = this.getSellLimit();

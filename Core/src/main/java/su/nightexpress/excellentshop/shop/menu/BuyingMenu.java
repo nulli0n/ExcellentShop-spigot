@@ -29,6 +29,7 @@ import su.nightexpress.excellentshop.shop.AbstractShopModule;
 import su.nightexpress.nightcore.config.FileConfig;
 import su.nightexpress.nightcore.configuration.ConfigTypes;
 import su.nightexpress.nightcore.ui.inventory.action.ActionContext;
+import su.nightexpress.nightcore.ui.inventory.action.MenuItemAction;
 import su.nightexpress.nightcore.ui.inventory.item.ItemState;
 import su.nightexpress.nightcore.ui.inventory.item.MenuItem;
 import su.nightexpress.nightcore.ui.inventory.menu.AbstractObjectMenu;
@@ -41,6 +42,10 @@ import su.nightexpress.nightcore.util.text.night.wrapper.TagWrapper;
 import su.nightexpress.nightcore.util.text.night.wrapper.TagWrappers;
 
 public class BuyingMenu extends AbstractObjectMenu<BuyingMenu.Data> {
+
+    // Only these actions change the preview without opening a different inventory or paying.
+    @FunctionalInterface
+    interface QuantityAction extends MenuItemAction {}
 
     private static final String DEF_TITLE = (TagWrappers.BLACK.wrap("[%s]") + " Buying %s")
         .formatted(ShopPlaceholders.SHOP_NAME, ShopPlaceholders.PRODUCT_PREVIEW_NAME);
@@ -179,7 +184,7 @@ public class BuyingMenu extends AbstractObjectMenu<BuyingMenu.Data> {
                     .setDisplayName(TagWrappers.RED.and(TagWrappers.BOLD).wrap("Reset to 1"))
                     .hideAllComponents()
                 )
-                .action(this::handleReset)
+                .action((QuantityAction) this::handleReset)
                 .build()
             )
             .slots(47)
@@ -210,7 +215,7 @@ public class BuyingMenu extends AbstractObjectMenu<BuyingMenu.Data> {
                     .setDisplayName(TagWrappers.YELLOW.and(TagWrappers.BOLD).wrap("Set to Maximum"))
                     .hideAllComponents()
                 )
-                .action(this::handleMaximize)
+                .action((QuantityAction) this::handleMaximize)
                 .build()
             )
             .slots(51)
@@ -246,6 +251,28 @@ public class BuyingMenu extends AbstractObjectMenu<BuyingMenu.Data> {
 
         this.amountButtonsUseStackSize = config.get(ConfigTypes.BOOLEAN, "Settings.Set-Stack-Size-For-Amount-Buttons",
             true);
+    }
+
+    @Override
+    public void handleClick(@NonNull Player player, @NonNull InventoryClickEvent event) {
+        var viewer = this.getViewer(player);
+        if (viewer == null) return;
+        ItemState state = viewer.getResolvedItemState(event.getRawSlot());
+        if (state == null || !state.hasAction()) {
+            event.setCancelled(true);
+            return;
+        }
+        if (!(state.getAction() instanceof QuantityAction action)) {
+            super.handleClick(player, event);
+            return;
+        }
+
+        event.setCancelled(true);
+        if (viewer.getCurrentMenu() != this || viewer.isRefreshing() || !viewer.canClickAgain()) return;
+        InventoryView view = viewer.getCurrentView();
+        if (view == null || !view.getTopInventory().equals(event.getInventory())) return;
+        var context = new ActionContext(viewer, viewer.createContext().getObject(), event);
+        if (state.isVisibleFor(context)) action.execute(context);
     }
 
     @Override
@@ -300,8 +327,9 @@ public class BuyingMenu extends AbstractObjectMenu<BuyingMenu.Data> {
 
         int totalAmount = UnitUtils.unitsToAmount(product, data.selectedUnits);
         int productIndex = 0;
+        ItemStack preview = totalAmount > 0 ? product.getEffectivePreview() : null;
         while (totalAmount > 0 && productIndex < cartUnitSize) {
-            ItemStack itemStack = product.getEffectivePreview();
+            ItemStack itemStack = preview.clone();
             itemStack.setAmount(Math.min(maxStackSize, totalAmount));
             items.add(MenuItem.custom()
                 .defaultState(NightItem.fromItemStack(itemStack))
@@ -373,7 +401,7 @@ public class BuyingMenu extends AbstractObjectMenu<BuyingMenu.Data> {
                             .with(ShopPlaceholders.GENERIC_AMOUNT, () -> String.valueOf(percent.exactAmount(product)))
                         );
                 })
-                .action(context -> this.handlePlusMinus(context, percent, plus))
+                .action((QuantityAction) context -> this.handlePlusMinus(context, percent, plus))
                 .build()
             )
             .slots(slot)
@@ -416,7 +444,7 @@ public class BuyingMenu extends AbstractObjectMenu<BuyingMenu.Data> {
 
         if (!plus) {
             data.selectedUnits -= percent.exactAmount(product);
-            context.getViewer().refresh();
+            context.getViewer().renderMenu(this);
             return;
         }
 
@@ -425,28 +453,25 @@ public class BuyingMenu extends AbstractObjectMenu<BuyingMenu.Data> {
             .addProduct(product, data.selectedUnits)
             .build();
 
+        InventoryView view = context.getViewer().getCurrentView();
         data.module.previewTransaction(transaction, result -> {
             if (result != ETransactionResult.SUCCESS) return;
+            if (this.getViewer(player) != context.getViewer() || context.getViewer().getCurrentView() != view) return;
 
             data.selectedUnits += percent.exactAmount(product);
-            context.getViewer().refresh();
+            context.getViewer().renderMenu(this);
         });
     }
 
     private void handleReset(@NonNull ActionContext context) {
         this.getObject(context).selectedUnits = 1;
-        context.getViewer().refresh();
+        context.getViewer().renderMenu(this);
     }
 
     private void handleMaximize(@NonNull ActionContext context) {
-        Player player = context.getPlayer();
-        Data data = this.getObject(context);
-        Product product = data.product;
-        int max = product.getMaxBuyableUnitAmount(player, player.getInventory());
-        if (max < 0) max = Integer.MAX_VALUE;
-
-        data.selectedUnits = max;
-        context.getViewer().refresh();
+        // validateQuantity clamps the requested amount to current stock, space and limits.
+        this.getObject(context).selectedUnits = Integer.MAX_VALUE;
+        context.getViewer().renderMenu(this);
     }
 
     private void handleCustom(@NonNull ActionContext context) {

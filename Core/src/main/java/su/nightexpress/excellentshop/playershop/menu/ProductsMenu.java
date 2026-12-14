@@ -174,7 +174,7 @@ public class ProductsMenu extends LinkedMenu<ShopPlugin, ProductsMenu.Data> impl
         ChestProduct product = shop.createProduct(player, item, event.isShiftClick());
         shop.markDirty();
         shop.updateStockCache();
-        this.module.getDisplayManager().remake(shop);
+        this.module.remakeDisplay(shop);
 
         List<ChestProduct> products = new ArrayList<>(shop.getProducts());
         int index = products.indexOf(product);
@@ -232,7 +232,7 @@ public class ProductsMenu extends LinkedMenu<ShopPlugin, ProductsMenu.Data> impl
             product.updatePrice(false);
         }
         shop.markDirty();
-        this.module.getDisplayManager().remake(shop); // Remake due to hologram size changes.
+        this.module.remakeDisplay(shop); // Remake due to hologram size changes.
 
         this.runNextTick(() -> this.flush(viewer));
     }
@@ -312,7 +312,7 @@ public class ProductsMenu extends LinkedMenu<ShopPlugin, ProductsMenu.Data> impl
             .onAccept((viewer1, event) -> {
                 shop.removeProduct(product.getId());
                 shop.markDirty();
-                this.module.getDisplayManager().remake(shop);
+                this.module.remakeDisplay(shop);
                 this.runNextTick(() -> this.module.openProductsMenu(player, shop));
             })
             .onReturn((viewer1, event) -> {

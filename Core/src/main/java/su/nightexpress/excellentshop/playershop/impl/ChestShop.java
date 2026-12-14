@@ -409,7 +409,8 @@ public class ChestShop extends AbstractShop<ChestProduct> implements PlayerShop 
     }
 
     public boolean canManageDisplay(@NonNull Player player) {
-        return this.canManage(player) && player.hasPermission(ChestPerms.DISPLAY_CUSTOMIZATION);
+        return this.getModule().areDisplaysEnabled() && this.canManage(player)
+            && player.hasPermission(ChestPerms.DISPLAY_CUSTOMIZATION);
     }
 
     public boolean canRemove(@NonNull Player player) {

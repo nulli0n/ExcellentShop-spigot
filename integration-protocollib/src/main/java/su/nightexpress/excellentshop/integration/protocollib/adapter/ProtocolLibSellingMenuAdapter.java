@@ -37,36 +37,40 @@ public class ProtocolLibSellingMenuAdapter extends ProtocolLibPacketReceiver imp
     }
 
     private void handlePacketSending(@NonNull PacketEvent event) {
-        PacketContainer packet = event.getPacket();
         Player player = event.getPlayer();
+        if (player == null || !this.provider.isViewer(player)) return;
 
+        PacketContainer packet = event.getPacket();
         PacketType type = packet.getType();
         if (type == PacketType.Play.Server.SET_SLOT) {
             int slot = packet.getIntegers().read(2);
-            ItemStack itemStack = packet.getItemModifier().read(0);
-
-            if (!this.provider.isImmuneSlot(player, slot)) {
-                packet.getItemModifier().write(0, this.render(player, itemStack));
-            }
+            if (this.provider.isImmuneSlot(player, slot)) return;
         }
-        else if (type == PacketType.Play.Server.SET_PLAYER_INVENTORY) {
-            ItemStack itemStack = packet.getItemModifier().read(0);
-            packet.getItemModifier().write(0, this.render(player, itemStack));
-        }
-        else if (type == PacketType.Play.Server.SET_CURSOR_ITEM) {
-            ItemStack itemStack = packet.getItemModifier().read(0);
-            packet.getItemModifier().write(0, this.render(player, itemStack));
-        }
-        else if (type == PacketType.Play.Server.WINDOW_ITEMS) {
+        if (type == PacketType.Play.Server.WINDOW_ITEMS) {
+            long start = SellingMenuProvider.PROFILE ? System.nanoTime() : 0;
             List<ItemStack> items = packet.getItemListModifier().readSafely(0);
+            if (items == null) return;
+            int storageStart = this.provider.playerStorageStart(player, items.size());
+            boolean changed = false;
             for (int index = 0; index < items.size(); index++) {
-                if (!this.provider.isProductSlot(index)) continue;
-
-                items.set(index, this.render(player, items.get(index)));
+                if (index < storageStart && !this.provider.isProductSlot(index)) continue;
+                ItemStack item = items.get(index);
+                if (item == null || item.getType().isAir()) continue;
+                ItemStack rendered = this.render(player, item);
+                if (rendered == item) continue;
+                items.set(index, rendered);
+                changed = true;
             }
 
-            packet.getItemListModifier().write(0, items);
+            if (changed) packet.getItemListModifier().write(0, items);
+            if (SellingMenuProvider.PROFILE) this.provider.recordWindow(player, start);
+            return;
         }
+
+        ItemStack item = packet.getItemModifier().read(0);
+        if (item == null || item.getType().isAir()) return;
+        ItemStack rendered = this.render(player, item);
+        if (rendered != item) packet.getItemModifier().write(0, rendered);
     }
 
     @NonNull

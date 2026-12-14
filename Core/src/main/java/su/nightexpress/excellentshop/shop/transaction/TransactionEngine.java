@@ -63,6 +63,11 @@ public class TransactionEngine {
     }
 
     public void processTransaction(EPreparedTransaction transaction, TransactionCallback callback) {
+        this.processTransaction(transaction, callback, completed -> true);
+    }
+
+    public void processTransaction(EPreparedTransaction transaction, TransactionCallback callback,
+                                   java.util.function.Predicate<ECompletedTransaction> beforeCommit) {
         TransactionPreValidateEvent preValidateEvent = new TransactionPreValidateEvent(transaction);
         this.plugin.getPluginManager().callEvent(preValidateEvent);
         if (preValidateEvent.isCancelled()) return;
@@ -89,6 +94,7 @@ public class TransactionEngine {
             return;
         }
 
+        if (!beforeCommit.test(completedTransaction)) return;
         this.performBalanceUpdates(completedTransaction);
         this.performItemUpdates(completedTransaction);
         this.module.notifySuccessfulTransaction(completedTransaction);
@@ -120,9 +126,10 @@ public class TransactionEngine {
             distinctItems.put(copy, current + itemStack.getAmount());
         });
 
+        Set<Product> products = ShopUtils.collectValidProducts(targetShops);
         distinctItems.forEach((itemStack, itemAmount) -> {
             itemStack.setAmount(itemAmount);
-            Product result = ShopUtils.findBestProduct(itemStack, type, targetShops);
+            Product result = ShopUtils.selectBestProduct(itemStack, type, products);
             if (result == null) return;
 
             int maxUnits = switch (type) {
